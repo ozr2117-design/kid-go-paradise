@@ -161,21 +161,21 @@ class KataGoProcess:
                 visits = 1
                 temp = 1.35
             elif lvl in ["18k", "novice", "beginner"]:
-                profile = "rank_19k"
-                visits = 1
-                temp = 1.20
-            elif lvl in ["17k", "intermediate", "club"]:
                 profile = "rank_18k"
-                visits = 1
-                temp = 1.05
+                visits = 2
+                temp = 0.90
+            elif lvl in ["17k", "intermediate", "club"]:
+                profile = "rank_17k"
+                visits = 3
+                temp = 0.80
             elif lvl in ["16k", "master", "advanced"]:
                 profile = "rank_16k"
-                visits = 1
-                temp = 0.95
+                visits = 4
+                temp = 0.70
             else:  # 15k, grandmaster, default
                 profile = "rank_15k"
-                visits = 2
-                temp = 0.80
+                visits = 6
+                temp = 0.60
 
             # Update parameters on the fly if changed
             if self.current_profile != profile:
