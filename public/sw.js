@@ -1,4 +1,4 @@
-const CACHE_NAME = 'weiqi-kids-offline-v9.63';
+const CACHE_NAME = 'weiqi-kids-offline-v9.64';
 
 const PRECACHE_ASSETS = [
   './',

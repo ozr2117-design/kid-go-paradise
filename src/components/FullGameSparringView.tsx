@@ -112,11 +112,9 @@ export const FullGameSparringView: React.FC<FullGameSparringViewProps> = ({
   const [timerMode, setTimerMode] = useState<'off' | '30s'>('off');
   const [timeLeft, setTimeLeft] = useState<number>(30);
 
-  // 2.5 秒温柔思考节奏（防秒下）+ 均手思考时长统计
-  const SLOW_PACE_MS = 2500;
-  const [slowPaceEnabled, setSlowPaceEnabled] = useState<boolean>(true);
-  const [cooldownMsLeft, setCooldownMsLeft] = useState<number>(0);
-  const [preAimPoint, setPreAimPoint] = useState<Point | null>(null);
+  // 🦅 危险雷达（平时 0 延迟丝滑落子，仅当自己棋子被叫吃/剩 1 口气时亮起雷达警报）+ 鹰眼均时勋章
+  const [dangerRadarEnabled, setDangerRadarEnabled] = useState<boolean>(true);
+  const [dangerAlert, setDangerAlert] = useState<{ stoneCount: number } | null>(null);
   const [thinkTimesMs, setThinkTimesMs] = useState<number[]>([]);
   const turnStartAtRef = useRef<number>(Date.now());
 
@@ -126,14 +124,27 @@ export const FullGameSparringView: React.FC<FullGameSparringViewProps> = ({
     return Math.round((sum / thinkTimesMs.length / 1000) * 10) / 10;
   }, [thinkTimesMs]);
 
-  // 100ms 间隔平滑递减 2.5 秒温柔思考冷却
-  useEffect(() => {
-    if (cooldownMsLeft <= 0) return;
-    const interval = setInterval(() => {
-      setCooldownMsLeft((prev) => (prev <= 100 ? 0 : prev - 100));
-    }, 100);
-    return () => clearInterval(interval);
-  }, [cooldownMsLeft > 0]);
+  // 扫描玩家棋盘上是否存在只剩 1 口气（被叫吃）的危险棋块
+  const scanPlayerAtariDanger = useCallback((state: BoardState, pColor: Color): { stoneCount: number } | null => {
+    const visited = new Set<string>();
+    let maxDangerStones = 0;
+    for (let y = 0; y < state.size; y++) {
+      for (let x = 0; x < state.size; x++) {
+        if (state.grid[y][x] !== pColor) continue;
+        const key = `${x},${y}`;
+        if (visited.has(key)) continue;
+        const grp = GoCore.findGroup(state.grid, { x, y });
+        if (!grp) continue;
+        for (const s of grp.points) {
+          visited.add(`${s.x},${s.y}`);
+        }
+        if (grp.liberties.length === 1 && grp.points.length > maxDangerStones) {
+          maxDangerStones = grp.points.length;
+        }
+      }
+    }
+    return maxDangerStones > 0 ? { stoneCount: maxDangerStones } : null;
+  }, []);
 
   // 19路全屏沉浸对弈状态 (针对小米平板 6 Pro 深度定制)
   const [isPlayingFullscreen, setIsPlayingFullscreen] = useState<boolean>(false);
@@ -251,8 +262,7 @@ export const FullGameSparringView: React.FC<FullGameSparringViewProps> = ({
       }
 
       hasRecordedGameRef.current = false;
-      setCooldownMsLeft(0);
-      setPreAimPoint(null);
+      setDangerAlert(null);
       setThinkTimesMs([]);
       turnStartAtRef.current = Date.now();
       setBoardSize(sz);
@@ -395,14 +405,10 @@ export const FullGameSparringView: React.FC<FullGameSparringViewProps> = ({
         playerAttemptedPass
       );
 
-      // 补充均手思考时长荣誉反馈
+      // 🦅 鹰眼狙击手正向荣誉反馈（只奖励不批评）
       const paceNote =
-        thinkTimesMs.length >= 5
-          ? avgThinkSec >= 3.0
-            ? `【沉着小棋手勋章】本局平均每手思考 ${avgThinkSec.toFixed(1)} 秒，节奏非常稳健！`
-            : avgThinkSec >= 2.2
-            ? `本局平均每手思考 ${avgThinkSec.toFixed(1)} 秒，节奏不错，关键打架步再多看 1 秒会更准！`
-            : `本局平均每手思考仅 ${avgThinkSec.toFixed(1)} 秒（偏快），下盘每步多看 1 秒就能抓到对手破绽！`
+        thinkTimesMs.length >= 5 && avgThinkSec >= 2.5
+          ? `【🦅 鹰眼狙击手勋章】本局平均每手瞄准 ${avgThinkSec.toFixed(1)} 秒，看清局势再出手，超稳！`
           : '';
 
       setSettlementData({
@@ -441,18 +447,9 @@ export const FullGameSparringView: React.FC<FullGameSparringViewProps> = ({
     [boardSize, playerColor, activeProfile.name, playerAttemptedPass, onStep2GameComplete]
   );
 
-  // Player Move Handler
+  // Player Move Handler (0 延迟丝滑落子)
   const handlePlayerMove = (point: Point) => {
     if (boardState.isGameOver || boardState.turn !== playerColor || isAiThinking || isReviewMode) return;
-
-    // 2.5 秒温柔思考冷却：提前点击不报错，先放半透明预瞄圈，倒计时结束再落子
-    if (slowPaceEnabled && cooldownMsLeft > 0) {
-      setPreAimPoint(point);
-      setStatusMessage(
-        `👀 先看对手刚下在哪… 已预瞄 (${point.x + 1}, ${point.y + 1})，等 ${(cooldownMsLeft / 1000).toFixed(1)} 秒后再点落子！`
-      );
-      return;
-    }
 
     // 19 路对弈首手落子时，自动平滑切入全屏大棋盘（纯净视口顶格，无系统黑条）
     if (boardSize === 19 && !isPlayingFullscreen && boardState.moveHistory.length === 0) {
@@ -471,7 +468,7 @@ export const FullGameSparringView: React.FC<FullGameSparringViewProps> = ({
     if (elapsed > 0 && elapsed < 60000) {
       setThinkTimesMs((prev) => [...prev, elapsed]);
     }
-    setPreAimPoint(null);
+    setDangerAlert(null);
 
     setBoardState(res.nextState);
     setCanUndoTurn(true);
@@ -538,11 +535,13 @@ export const FullGameSparringView: React.FC<FullGameSparringViewProps> = ({
             if (res.nextState.isGameOver) {
               triggerEndGame(res.nextState);
             } else {
-              // AI 落子完成，开始记录小选手本手思考时长并启动 2.5 秒温柔冷却
+              // AI 落子完成，开始记录思考时长；仅当玩家有棋子被叫吃（剩 1 口气）时拉响鹰眼危险雷达
               turnStartAtRef.current = Date.now();
-              setPreAimPoint(null);
-              if (slowPaceEnabled) {
-                setCooldownMsLeft(SLOW_PACE_MS);
+              if (dangerRadarEnabled) {
+                const danger = scanPlayerAtariDanger(res.nextState, playerColor);
+                setDangerAlert(danger);
+              } else {
+                setDangerAlert(null);
               }
             }
           } else {
@@ -801,11 +800,10 @@ export const FullGameSparringView: React.FC<FullGameSparringViewProps> = ({
             </div>
           )}
 
-          {/* 2.5 秒温柔防秒下提示条 (全屏模式) */}
-          {slowPaceEnabled && cooldownMsLeft > 0 && !isReviewMode && !boardState.isGameOver && (
-            <div className="absolute top-2 left-1/2 -translate-x-1/2 z-30 flex items-center gap-1.5 bg-amber-950/90 text-yellow-200 px-3 py-1 rounded-full shadow-lg border border-yellow-400/70 text-xs font-black pointer-events-none">
-              <span>👀 先看对手刚下在哪…</span>
-              <span className="font-mono text-yellow-300">{(cooldownMsLeft / 1000).toFixed(1)}秒</span>
+          {/* 🦅 鹰眼危险雷达警报 (全屏模式：仅在被叫吃/剩 1 口气时闪烁，0 延迟不卡手) */}
+          {dangerRadarEnabled && dangerAlert && !isReviewMode && !boardState.isGameOver && (
+            <div className="absolute top-2 left-1/2 -translate-x-1/2 z-30 flex items-center gap-1.5 bg-red-600/95 text-white px-3.5 py-1 rounded-full shadow-lg border-2 border-yellow-300 text-xs font-black pointer-events-none animate-pulse">
+              <span>🦅 危险雷达：你有 {dangerAlert.stoneCount} 颗棋子只剩 1 口气啦，用鹰眼找一找！</span>
             </div>
           )}
 
@@ -824,7 +822,6 @@ export const FullGameSparringView: React.FC<FullGameSparringViewProps> = ({
             showCoordinates={showCoordinates}
             showLibertiesHelper={showLiberties && !isReviewMode}
             showTerritoryHeatmap={showTerritoryHeatmap && !isReviewMode}
-            highlightPoints={preAimPoint && !isReviewMode ? [preAimPoint] : []}
             isImmersiveFullscreen={true}
           />
         </div>
@@ -1133,11 +1130,10 @@ export const FullGameSparringView: React.FC<FullGameSparringViewProps> = ({
           </button>
         )}
 
-        {/* 2.5 秒温柔防秒下提示条 (窗口模式) */}
-        {slowPaceEnabled && cooldownMsLeft > 0 && !isReviewMode && !boardState.isGameOver && (
-          <div className="absolute top-2 left-1/2 -translate-x-1/2 z-30 flex items-center gap-1.5 bg-amber-950/90 text-yellow-200 px-3 py-1 rounded-full shadow-lg border border-yellow-400/70 text-xs font-black pointer-events-none">
-            <span>👀 先看对手刚下在哪…</span>
-            <span className="font-mono text-yellow-300">{(cooldownMsLeft / 1000).toFixed(1)}秒</span>
+        {/* 🦅 鹰眼危险雷达警报 (窗口模式：仅在被叫吃/剩 1 口气时闪烁，0 延迟不卡手) */}
+        {dangerRadarEnabled && dangerAlert && !isReviewMode && !boardState.isGameOver && (
+          <div className="absolute top-2 left-1/2 -translate-x-1/2 z-30 flex items-center gap-1.5 bg-red-600/95 text-white px-3.5 py-1 rounded-full shadow-lg border-2 border-yellow-300 text-xs font-black pointer-events-none animate-pulse">
+            <span>🦅 危险雷达：你有 {dangerAlert.stoneCount} 颗棋子只剩 1 口气啦，用鹰眼找一找！</span>
           </div>
         )}
 
@@ -1156,7 +1152,6 @@ export const FullGameSparringView: React.FC<FullGameSparringViewProps> = ({
           showCoordinates={showCoordinates}
           showLibertiesHelper={showLiberties && !isReviewMode}
           showTerritoryHeatmap={showTerritoryHeatmap && !isReviewMode}
-          highlightPoints={preAimPoint && !isReviewMode ? [preAimPoint] : []}
         />
       </div>
 
@@ -1471,30 +1466,27 @@ export const FullGameSparringView: React.FC<FullGameSparringViewProps> = ({
             <div className="flex items-center gap-1 flex-wrap justify-end">
               <button
                 onClick={() => {
-                  const next = !slowPaceEnabled;
-                  setSlowPaceEnabled(next);
-                  if (!next) {
-                    setCooldownMsLeft(0);
-                    setPreAimPoint(null);
-                  }
+                  const next = !dangerRadarEnabled;
+                  setDangerRadarEnabled(next);
+                  if (!next) setDangerAlert(null);
                 }}
                 className={`px-1.5 py-0.5 rounded-md font-black text-[10px] transition ${
-                  slowPaceEnabled
+                  dangerRadarEnabled
                     ? 'bg-emerald-600 text-white shadow-xs'
                     : 'bg-white hover:bg-amber-100 text-amber-900 border border-amber-200'
                 }`}
-                title="AI 落子后提供 2.5 秒防秒下预瞄冷却，培养先看棋再落子的好习惯"
+                title="平时 0 延迟丝滑落子，仅当己方棋子被叫吃（剩 1 口气）时拉响鹰眼危险雷达"
               >
-                🐢 慢棋2.5秒{slowPaceEnabled ? '·开' : ''}
+                🦅 危险雷达{dangerRadarEnabled ? '·开' : ''}
               </button>
               {thinkTimesMs.length > 0 && (
                 <span
                   className={`px-1.5 py-0.5 rounded-md font-black text-[10px] border ${
-                    avgThinkSec >= 3.0
+                    avgThinkSec >= 2.5
                       ? 'bg-emerald-50 text-emerald-800 border-emerald-300'
                       : 'bg-amber-50 text-amber-800 border-amber-200'
                   }`}
-                  title="本局平均每手思考时长（达到 3 秒可获沉着小棋手勋章）"
+                  title="本局平均每手瞄准时长（达到 2.5 秒可获鹰眼狙击手勋章）"
                 >
                   均时 {avgThinkSec.toFixed(1)}秒
                 </span>
