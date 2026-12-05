@@ -35,6 +35,7 @@ export class GoCore {
       lastMove: state.lastMove ? { ...state.lastMove } : null,
       koPoint: state.koPoint ? { ...state.koPoint } : null,
       moveHistory: state.moveHistory.map((m) => ({ ...m })),
+      handicapStones: state.handicapStones ? state.handicapStones.map((p) => ({ ...p })) : undefined,
       consecutivePasses: state.consecutivePasses,
       isGameOver: state.isGameOver,
       winner: state.winner,
@@ -457,6 +458,7 @@ export class GoCore {
     for (const pt of pts) {
       state.grid[pt.y][pt.x] = 'black';
     }
+    state.handicapStones = pts.map((p) => ({ ...p }));
     // In handicap Go, White makes the first move
     state.turn = 'white';
     return state;

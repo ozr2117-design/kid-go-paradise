@@ -29,6 +29,7 @@ export interface BoardState {
   lastMove: Move | null;
   koPoint: Point | null; // Point that cannot be played due to simple Ko rule
   moveHistory: Move[];
+  handicapStones?: Point[]; // Pre-placed black handicap stones (for KataGo/replay sync)
   consecutivePasses: number;
   isGameOver: boolean;
   winner?: Color | 'draw' | null;

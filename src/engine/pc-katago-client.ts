@@ -128,16 +128,26 @@ class PcKataGoClientImpl {
       return null;
     }
 
+    const handicapMoves = (state.handicapStones || []).map((pt) => ({
+      x: pt.x,
+      y: pt.y,
+      color: 'black' as Color,
+    }));
+    const hasHandicap = handicapMoves.length > 0;
+
     const payload = {
       boardSize: state.size,
-      moveHistory: state.moveHistory.map((m) => ({
-        x: m.x,
-        y: m.y,
-        color: m.color,
-      })),
+      moveHistory: [
+        ...handicapMoves,
+        ...state.moveHistory.map((m) => ({
+          x: m.x,
+          y: m.y,
+          color: m.color,
+        })),
+      ],
       turn: color,
       sparringLevel: level,
-      komi: state.size === 19 ? 7.5 : state.size === 13 ? 5.5 : 3.5,
+      komi: hasHandicap ? 0.5 : state.size === 19 ? 7.5 : state.size === 13 ? 5.5 : 3.5,
     };
 
     const controller = new AbortController();

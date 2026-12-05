@@ -514,7 +514,25 @@ export const FullGameSparringView: React.FC<FullGameSparringViewProps> = ({
           });
 
           if (aiMove) {
-            const res = GoCore.playMove(current, aiMove, aiColor);
+            let effectiveMove = aiMove;
+            let res = GoCore.playMove(current, effectiveMove, aiColor);
+            // 防卡死安全兜底：若远程/神经引擎返回非法点（如重叠或禁着），立即退回本地战术引擎补一手合法棋
+            if (res.error) {
+              const fallbackMove = GoAI.getBestMove(current, aiColor, {
+                sparringLevel: aiLevel,
+                isFullGame: true,
+              });
+              if (fallbackMove) {
+                effectiveMove = fallbackMove;
+                res = GoCore.playMove(current, effectiveMove, aiColor);
+              }
+            }
+            if (res.error) {
+              // 极端兜底：无合法点时由 AI 停一手，绝不卡死在 AI 回合
+              const passed = GoCore.pass(current);
+              setBoardState(passed);
+              return;
+            }
             setBoardState(res.nextState);
 
             // 🛡️ 双脑协同：若小选手上一手试图停一手，AI 绝境打入并进行心理施压
