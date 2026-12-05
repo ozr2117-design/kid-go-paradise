@@ -1,5 +1,5 @@
-import React, { useState, useEffect, useCallback, useMemo } from 'react';
-import { BoardState, Point, PuzzleData } from '../types/go';
+import React, { useState, useEffect, useCallback, useMemo, useRef } from 'react';
+import { BoardState, Color, Point, PuzzleData, PuzzleNode } from '../types/go';
 import { GoCore } from '../engine/go-core';
 import { SoundEngine } from '../engine/sound-engine';
 import { ProgressStore, DailyChallengeRecord } from '../store/storage';
@@ -74,9 +74,14 @@ export const DailyChallengeView: React.FC<DailyChallengeViewProps> = ({
   const [demoActive, setDemoActive] = useState<boolean>(false);
   const [feedback, setFeedback] = useState<string>('');
   const [isSummaryModalOpen, setIsSummaryModalOpen] = useState<boolean>(false);
+  const [activeNode, setActiveNode] = useState<PuzzleNode>(() => (activeList[0] || puzzles[0]).solutionTree);
+  const [playerStepIndex, setPlayerStepIndex] = useState<number>(1);
+  const [isWaitingAutoReply, setIsWaitingAutoReply] = useState<boolean>(false);
+  const autoReplyTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   const safeIndex = Math.min(currentIndex, Math.max(0, activeList.length - 1));
   const currentPuzzle: PuzzleData = activeList[safeIndex] || puzzles[0];
+  const isMultiStepPuzzle = Boolean(currentPuzzle.solutionTree.children && currentPuzzle.solutionTree.children.length > 0);
 
   const [boardState, setBoardState] = useState<BoardState>(() => {
     const b = GoCore.createEmptyBoard(currentPuzzle.boardSize);
@@ -91,6 +96,10 @@ export const DailyChallengeView: React.FC<DailyChallengeViewProps> = ({
   });
 
   const resetCurrentBoard = useCallback((puzzle: PuzzleData) => {
+    if (autoReplyTimerRef.current) {
+      clearTimeout(autoReplyTimerRef.current);
+      autoReplyTimerRef.current = null;
+    }
     const b = GoCore.createEmptyBoard(puzzle.boardSize);
     for (const pt of puzzle.initialBoard.black) {
       b.grid[pt.y][pt.x] = 'black';
@@ -100,6 +109,9 @@ export const DailyChallengeView: React.FC<DailyChallengeViewProps> = ({
     }
     b.turn = puzzle.initialTurn;
     setBoardState(b);
+    setActiveNode(puzzle.solutionTree);
+    setPlayerStepIndex(1);
+    setIsWaitingAutoReply(false);
     setHintVisible(false);
     setSolutionVisible(false);
     setDemoActive(false);
@@ -110,11 +122,17 @@ export const DailyChallengeView: React.FC<DailyChallengeViewProps> = ({
     if (currentPuzzle) {
       resetCurrentBoard(currentPuzzle);
     }
+    return () => {
+      if (autoReplyTimerRef.current) {
+        clearTimeout(autoReplyTimerRef.current);
+        autoReplyTimerRef.current = null;
+      }
+    };
   }, [safeIndex, isImmediateReviewPhase, currentPuzzle, resetCurrentBoard]);
 
   const handleShowAnswerAndDemo = () => {
-    const sol = currentPuzzle.solutionTree.move;
-    if (!sol) return;
+    const sol = activeNode.move;
+    if (!sol || isWaitingAutoReply) return;
 
     if (solutionVisible) {
       setSolutionVisible(false);
@@ -137,10 +155,10 @@ export const DailyChallengeView: React.FC<DailyChallengeViewProps> = ({
       setDemoActive(true);
     }
     setSolutionVisible(true);
-    setFeedback('答案已展示：棋盘上已高亮标出正解落子！');
+    setFeedback('答案已展示：棋盘上已高亮标出当前步骤的正解落子！');
     const speech =
       currentPuzzle.explanation ||
-      currentPuzzle.solutionTree.comment ||
+      activeNode.comment ||
       '这就是正解下法！看懂了吗？点击重新挑战自己试一次吧！';
     SoundEngine.speakText(speech);
   };
@@ -166,14 +184,49 @@ export const DailyChallengeView: React.FC<DailyChallengeViewProps> = ({
   );
 
   const handlePlayMove = (pt: Point) => {
-    if (boardState.isGameOver) return;
+    if (boardState.isGameOver || isWaitingAutoReply) return;
 
-    const sol = currentPuzzle.solutionTree.move;
+    const sol = activeNode.move;
     if (!sol) return;
 
     if (pt.x === sol.x && pt.y === sol.y) {
       const res = GoCore.playMove(boardState, pt, currentPuzzle.initialTurn);
       setBoardState(res.nextState);
+      setSolutionVisible(false);
+      setDemoActive(false);
+
+      // Check if this is an intermediate step in a multi-step interactive puzzle (黑 1 -> 白 2 自动应手 -> 黑 3)
+      const opponentReplyNode = activeNode.children?.[0];
+      const nextPlayerNode = opponentReplyNode?.children?.[0];
+      if (opponentReplyNode && opponentReplyNode.move && nextPlayerNode) {
+        if (res.captured.length > 0) {
+          SoundEngine.playCaptureSound();
+        } else {
+          SoundEngine.playStoneSound();
+        }
+        setFeedback(activeNode.comment || '好棋！看看白棋怎么应对…');
+        setIsWaitingAutoReply(true);
+        const oppColor: Color = currentPuzzle.initialTurn === 'black' ? 'white' : 'black';
+        const replyMove = opponentReplyNode.move;
+
+        autoReplyTimerRef.current = setTimeout(() => {
+          const replyRes = GoCore.playMove(res.nextState, replyMove, oppColor);
+          setBoardState(replyRes.nextState);
+          if (replyRes.captured.length > 0) {
+            SoundEngine.playCaptureSound();
+          } else {
+            SoundEngine.playStoneSound();
+          }
+          setActiveNode(nextPlayerNode);
+          setPlayerStepIndex((prev) => prev + 1);
+          setFeedback(opponentReplyNode.comment || '白棋应对啦，请继续走下一步绝杀！');
+          setIsWaitingAutoReply(false);
+          autoReplyTimerRef.current = null;
+        }, 520);
+        return;
+      }
+
+      // Final winning move!
       SoundEngine.playSuccessSound();
 
       // A. Immediate Round-2 Mistake Review Mode (错题闪电二刷)
@@ -215,7 +268,7 @@ export const DailyChallengeView: React.FC<DailyChallengeViewProps> = ({
         graduateMistakeFromQueue(currentPuzzle.id);
         setFeedback('太神勇了！昨日错题复仇一次过关，正式毕业！');
       } else {
-        setFeedback(currentPuzzle.solutionTree.comment || '太棒了！完全正确！');
+        setFeedback(activeNode.comment || currentPuzzle.solutionTree.comment || '太棒了！完全正确！');
       }
 
       const { record } = ProgressStore.recordDailySolve(currentPuzzle.id);
@@ -447,12 +500,13 @@ export const DailyChallengeView: React.FC<DailyChallengeViewProps> = ({
           <GoBoard
             state={boardState}
             onPlayMove={handlePlayMove}
+            disabled={isWaitingAutoReply}
             showCoordinates={showCoordinates}
             singleTapToPlay={true}
             highlightPoints={
               demoActive || solutionVisible
-                ? currentPuzzle.solutionTree.move
-                  ? [currentPuzzle.solutionTree.move]
+                ? activeNode.move
+                  ? [activeNode.move]
                   : []
                 : []
             }
@@ -475,6 +529,11 @@ export const DailyChallengeView: React.FC<DailyChallengeViewProps> = ({
                   : `第 ${safeIndex + 1} / ${DAILY_TARGET_COUNT} 题`}
               </span>
               <div className="flex items-center gap-1">
+                {isMultiStepPuzzle && (
+                  <span className="text-[10px] font-black text-white bg-indigo-500 px-1.5 py-0.5 rounded-md">
+                    连环第{playerStepIndex}步
+                  </span>
+                )}
                 {isCurrentRevenge && (
                   <span className="text-[10px] font-black text-white bg-orange-500 px-1.5 py-0.5 rounded-md">
                     错题复仇
@@ -551,15 +610,15 @@ export const DailyChallengeView: React.FC<DailyChallengeViewProps> = ({
 
                 <div className="mt-2 space-y-1.5 leading-relaxed font-medium">
                   <div className="bg-white/80 p-2 rounded-xl border border-orange-200">
-                    <div className="text-[11px] font-black text-amber-800">正解落子：</div>
+                    <div className="text-[11px] font-black text-amber-800">当前步骤正解落子：</div>
                     <div className="text-xs font-bold text-emerald-700">
                       落子在坐标 (
-                      {currentPuzzle.solutionTree.move
-                        ? `${currentPuzzle.solutionTree.move.x + 1}, ${
-                            currentPuzzle.solutionTree.move.y + 1
+                      {activeNode.move
+                        ? `${activeNode.move.x + 1}, ${
+                            activeNode.move.y + 1
                           }`
                         : '中腹'}
-                      ) · {currentPuzzle.solutionTree.comment || '切中要害！'}
+                      ) · {activeNode.comment || '切中要害！'}
                     </div>
                   </div>
 

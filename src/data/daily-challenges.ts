@@ -1,6 +1,7 @@
 import { PuzzleData } from '../types/go';
 import { ADVENTURE_STAGES } from './stages';
 import { AUTHENTIC_101_PUZZLES_BANK } from './puzzles-101-bank';
+import { SEMESTER_REVIEW_PUZZLES } from './puzzles-semester-review';
 
 // Only keep intermediate/advanced stages (Stage 3+: tesuji, liberties, eyes, life-and-death, teacher cuts).
 // Basic capture stages (0: pre-match edge, 1: double atari, 2: basic 5 captures) are retired from daily drills.
@@ -613,8 +614,9 @@ export const SUPPLEMENTARY_DAILY_PUZZLES: PuzzleData[] = [
   },
 ];
 
-// Combine focused puzzle sources (basic capture drills retired)
+// Combine focused puzzle sources (basic capture drills retired; 12 semester review multi-step puzzles added)
 export const FULL_PUZZLE_BANK: PuzzleData[] = [
+  ...SEMESTER_REVIEW_PUZZLES,
   ...FOCUSED_101_PUZZLES,
   ...FOCUSED_STAGE_PUZZLES,
   ...SUPPLEMENTARY_DAILY_PUZZLES,
@@ -654,6 +656,9 @@ export interface DailyPracticeSummary {
 }
 
 export function getPuzzleCategoryLabel(puzzle: PuzzleData): string {
+  if (puzzle.id.startsWith('sem-rev-')) {
+    return '学期复习·连环手筋';
+  }
   if (puzzle.id.startsWith('101-teacher-') || puzzle.id.startsWith('daily-cut-')) {
     return '真假断点与切断';
   }
@@ -928,21 +933,33 @@ function selectDailyPuzzles(
     (date.getTime() - new Date(date.getFullYear(), 0, 0).getTime()) / (1000 * 60 * 60 * 24)
   );
 
-  // Split into 3 balanced buckets so every day covers eyes/life-and-death, liberties/tesuji, and teacher cuts
+  // Split into 4 balanced buckets so every day includes 2-3 semester review multi-step puzzles + eyes/life-and-death + liberties + teacher cuts
+  const semesterMistakes = SEMESTER_REVIEW_PUZZLES.filter((p) =>
+    p.id === 'sem-rev-01' || p.id === 'sem-rev-07' || p.id === 'sem-rev-11'
+  );
+  const semesterOthers = SEMESTER_REVIEW_PUZZLES.filter(
+    (p) => p.id !== 'sem-rev-01' && p.id !== 'sem-rev-07' && p.id !== 'sem-rev-11'
+  );
+  const semesterOrdered = [
+    ...rotateArray(semesterMistakes, dayOfYear % Math.max(1, semesterMistakes.length)),
+    ...rotateArray(semesterOthers, (dayOfYear * 2) % Math.max(1, semesterOthers.length)),
+  ];
+
   const lifeAndDeath = FULL_PUZZLE_BANK.filter((p) => p.category === 'life-and-death');
   const liberties = FULL_PUZZLE_BANK.filter((p) => p.category === 'liberties');
   const teacherAndTactics = FULL_PUZZLE_BANK.filter(
-    (p) => p.category !== 'life-and-death' && p.category !== 'liberties'
+    (p) => !p.id.startsWith('sem-rev-') && p.category !== 'life-and-death' && p.category !== 'liberties'
   );
 
   const rotLD = rotateArray(lifeAndDeath, (dayOfYear * 2) % Math.max(1, lifeAndDeath.length));
   const rotLib = rotateArray(liberties, dayOfYear % Math.max(1, liberties.length));
   const rotTac = rotateArray(teacherAndTactics, (dayOfYear * 3) % Math.max(1, teacherAndTactics.length));
 
-  // Interleave according to today's theme for balanced variety
+  // Interleave according to today's theme so every 8-puzzle day gets 3 semester-review multi-step puzzles + balanced life-and-death / liberties / cuts
   const pool: PuzzleData[] = [];
-  const maxLen = Math.max(rotLD.length, rotLib.length, rotTac.length);
+  const maxLen = Math.max(semesterOrdered.length, rotLD.length, rotLib.length, rotTac.length);
   for (let i = 0; i < maxLen; i++) {
+    if (semesterOrdered[i]) pool.push(semesterOrdered[i]);
     if (theme.targetCategory === 'liberties') {
       if (rotLib[i]) pool.push(rotLib[i]);
       if (rotLD[i]) pool.push(rotLD[i]);
