@@ -12,6 +12,8 @@ on:
 jobs:
   build-apk:
     runs-on: ubuntu-latest
+    permissions:
+      contents: write
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
@@ -103,24 +105,37 @@ jobs:
           path: android-app/app/build/outputs/apk/release/app-release.apk
           retention-days: 30
 
-      - name: Publish OTA Update and Signed APK to Gitee
+      - name: Publish GitHub Release (APK) and Gitee OTA Manifest
         env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           GITEE_TOKEN: ${{ secrets.GITEE_TOKEN }}
           GITEE_OWNER: ${{ secrets.GITEE_OWNER }}
           COMMIT_SHA: ${{ github.sha }}
           COMMIT_MSG: ${{ github.event.head_commit.message }}
         run: |
           set -e
-          if [ -z "$GITEE_TOKEN" ] || [ -z "$GITEE_OWNER" ]; then
-            echo "Gitee secrets not configured, skipping OTA publish."
-            exit 0
-          fi
-          REPO="kid-go-updates"
           SHORT_SHA="${COMMIT_SHA:0:7}"
           export APK_CODE=$(grep -oP 'versionCode\s*=\s*\K\d+' android-app/app/build.gradle.kts)
           export APK_NAME=$(grep -oP 'versionName\s*=\s*"\K[^"]+' android-app/app/build.gradle.kts)
           export TAG_NAME="v${APK_NAME}-${SHORT_SHA}"
-          export APK_URL="https://gitee.com/${GITEE_OWNER}/${REPO}/raw/master/latest.apk"
+          APK_FILE="/tmp/kid-go-offline-arm64-v${APK_NAME}.apk"
+          cp "android-app/app/build/outputs/apk/release/app-release.apk" "$APK_FILE"
+
+          # 1. Instant intra-GitHub release for 8.2MB APK
+          gh release create "$TAG_NAME" "$APK_FILE" \
+            --title "萌弈少儿围棋 ${TAG_NAME}" \
+            --notes "${COMMIT_MSG}" \
+            --latest || true
+
+          export APK_URL="https://gh-proxy.com/https://github.com/${GITHUB_REPOSITORY}/releases/download/${TAG_NAME}/kid-go-offline-arm64-v${APK_NAME}.apk"
+
+          if [ -z "$GITEE_TOKEN" ] || [ -z "$GITEE_OWNER" ]; then
+            echo "Gitee secrets not configured, skipping Gitee OTA publish."
+            exit 0
+          fi
+
+          # 2. Fast push (~170KB compressed) of update.json + index.html to Gitee
+          REPO="kid-go-updates"
           export WEB_URL="https://gitee.com/${GITEE_OWNER}/${REPO}/raw/master/index.html"
 
           mkdir -p /tmp/gitee-ota
@@ -130,7 +145,6 @@ jobs:
           git config user.email "ci@kidgo.local"
 
           cp "${GITHUB_WORKSPACE}/dist/index.html" index.html
-          cp "${GITHUB_WORKSPACE}/android-app/app/build/outputs/apk/release/app-release.apk" latest.apk
 
           python3 -c '
           import json, os, datetime
@@ -148,9 +162,9 @@ jobs:
           '
 
           cat update.json
-          git add update.json index.html latest.apk
+          git add update.json index.html
           git commit -m "chore(ota): publish ${TAG_NAME}"
           GIT_TERMINAL_PROMPT=0 git remote add gitee "https://${GITEE_OWNER}:${GITEE_TOKEN}@gitee.com/${GITEE_OWNER}/${REPO}.git"
           GIT_TERMINAL_PROMPT=0 git push --force gitee master
-          echo "Published OTA snapshot ${TAG_NAME} to Gitee successfully!"
+          echo "Published OTA manifest ${TAG_NAME} to Gitee successfully!"
 
