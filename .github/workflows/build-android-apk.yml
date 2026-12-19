@@ -134,9 +134,9 @@ jobs:
             exit 0
           fi
 
-          # 2. Fast push (~170KB compressed) of update.json + index.html to Gitee
+          # 2. Fast push (~170KB compressed) of update.json + app.dat (avoids Gitee HTTP 451 on .html raw)
           REPO="kid-go-updates"
-          export WEB_URL="https://gitee.com/${GITEE_OWNER}/${REPO}/raw/master/index.html"
+          export WEB_URL="https://gitee.com/${GITEE_OWNER}/${REPO}/raw/master/app.dat"
 
           mkdir -p /tmp/gitee-ota
           cd /tmp/gitee-ota
@@ -144,7 +144,7 @@ jobs:
           git config user.name "KidGo CI"
           git config user.email "ci@kidgo.local"
 
-          cp "${GITHUB_WORKSPACE}/dist/index.html" index.html
+          cp "${GITHUB_WORKSPACE}/dist/index.html" app.dat
 
           python3 -c '
           import json, os, datetime
@@ -162,7 +162,7 @@ jobs:
           '
 
           cat update.json
-          git add update.json index.html
+          git add update.json app.dat
           git commit -m "chore(ota): publish ${TAG_NAME}"
           GIT_TERMINAL_PROMPT=0 git remote add gitee "https://${GITEE_OWNER}:${GITEE_TOKEN}@gitee.com/${GITEE_OWNER}/${REPO}.git"
           GIT_TERMINAL_PROMPT=0 git push --force gitee master
