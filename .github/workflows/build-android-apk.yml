@@ -148,12 +148,12 @@ jobs:
           fi
           echo "Gitee Release ID: $RELEASE_ID"
 
-          APK_ATTACH=$(curl -sS -X POST "https://gitee.com/api/v5/repos/${GITEE_OWNER}/${REPO}/releases/${RELEASE_ID}/attach_files" \
+          APK_ATTACH=$(curl -sS --max-time 90 -X POST "https://gitee.com/api/v5/repos/${GITEE_OWNER}/${REPO}/releases/${RELEASE_ID}/attach_files" \
             -F "access_token=${GITEE_TOKEN}" \
             -F "file=@${APK_UPLOAD}")
           export APK_URL=$(echo "$APK_ATTACH" | python3 -c "import sys,json; d=json.load(sys.stdin); print(d.get('browser_download_url',''))")
 
-          WEB_ATTACH=$(curl -sS -X POST "https://gitee.com/api/v5/repos/${GITEE_OWNER}/${REPO}/releases/${RELEASE_ID}/attach_files" \
+          WEB_ATTACH=$(curl -sS --max-time 60 -X POST "https://gitee.com/api/v5/repos/${GITEE_OWNER}/${REPO}/releases/${RELEASE_ID}/attach_files" \
             -F "access_token=${GITEE_TOKEN}" \
             -F "file=@dist/index.html")
           export WEB_URL=$(echo "$WEB_ATTACH" | python3 -c "import sys,json; d=json.load(sys.stdin); print(d.get('browser_download_url',''))")
@@ -161,7 +161,7 @@ jobs:
           echo "APK_URL=$APK_URL"
           echo "WEB_URL=$WEB_URL"
 
-          git clone "https://oauth2:${GITEE_TOKEN}@gitee.com/${GITEE_OWNER}/${REPO}.git" /tmp/gitee-updates
+          GIT_TERMINAL_PROMPT=0 git clone "https://${GITEE_OWNER}:${GITEE_TOKEN}@gitee.com/${GITEE_OWNER}/${REPO}.git" /tmp/gitee-updates
           cd /tmp/gitee-updates
           git config user.name "KidGo CI"
           git config user.email "ci@kidgo.local"
