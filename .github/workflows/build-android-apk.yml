@@ -120,51 +120,17 @@ jobs:
           export APK_CODE=$(grep -oP 'versionCode\s*=\s*\K\d+' android-app/app/build.gradle.kts)
           export APK_NAME=$(grep -oP 'versionName\s*=\s*"\K[^"]+' android-app/app/build.gradle.kts)
           export TAG_NAME="v${APK_NAME}-${SHORT_SHA}"
-          APK_SRC="android-app/app/build/outputs/apk/release/app-release.apk"
-          APK_UPLOAD="/tmp/kid-go-offline-arm64-v${APK_NAME}.apk"
-          cp "$APK_SRC" "$APK_UPLOAD"
+          export APK_URL="https://gitee.com/${GITEE_OWNER}/${REPO}/raw/master/latest.apk"
+          export WEB_URL="https://gitee.com/${GITEE_OWNER}/${REPO}/raw/master/index.html"
 
-          echo "Publishing Gitee release ${TAG_NAME} (versionCode=${APK_CODE})..."
-
-          RELEASE_PAYLOAD=$(python3 -c '
-          import json, os
-          print(json.dumps({
-              "access_token": os.environ["GITEE_TOKEN"],
-              "tag_name": os.environ["TAG_NAME"],
-              "name": "萌弈少儿围棋 " + os.environ["TAG_NAME"],
-              "body": os.environ.get("COMMIT_MSG", "自动构建更新")[:200],
-              "target_commitish": "master"
-          }))
-          ')
-
-          RELEASE_JSON=$(curl -sS -X POST "https://gitee.com/api/v5/repos/${GITEE_OWNER}/${REPO}/releases" \
-            -H "Content-Type: application/json" \
-            -d "$RELEASE_PAYLOAD")
-
-          RELEASE_ID=$(echo "$RELEASE_JSON" | python3 -c "import sys,json; d=json.load(sys.stdin); print(d.get('id',''))")
-          if [ -z "$RELEASE_ID" ]; then
-            echo "Release response: $RELEASE_JSON"
-            RELEASE_ID=$(curl -sS "https://gitee.com/api/v5/repos/${GITEE_OWNER}/${REPO}/releases/tags/${TAG_NAME}?access_token=${GITEE_TOKEN}" | python3 -c "import sys,json; d=json.load(sys.stdin); print(d.get('id',''))")
-          fi
-          echo "Gitee Release ID: $RELEASE_ID"
-
-          APK_ATTACH=$(curl -sS --max-time 90 -X POST "https://gitee.com/api/v5/repos/${GITEE_OWNER}/${REPO}/releases/${RELEASE_ID}/attach_files" \
-            -F "access_token=${GITEE_TOKEN}" \
-            -F "file=@${APK_UPLOAD}")
-          export APK_URL=$(echo "$APK_ATTACH" | python3 -c "import sys,json; d=json.load(sys.stdin); print(d.get('browser_download_url',''))")
-
-          WEB_ATTACH=$(curl -sS --max-time 60 -X POST "https://gitee.com/api/v5/repos/${GITEE_OWNER}/${REPO}/releases/${RELEASE_ID}/attach_files" \
-            -F "access_token=${GITEE_TOKEN}" \
-            -F "file=@dist/index.html")
-          export WEB_URL=$(echo "$WEB_ATTACH" | python3 -c "import sys,json; d=json.load(sys.stdin); print(d.get('browser_download_url',''))")
-
-          echo "APK_URL=$APK_URL"
-          echo "WEB_URL=$WEB_URL"
-
-          GIT_TERMINAL_PROMPT=0 git clone "https://${GITEE_OWNER}:${GITEE_TOKEN}@gitee.com/${GITEE_OWNER}/${REPO}.git" /tmp/gitee-updates
-          cd /tmp/gitee-updates
+          mkdir -p /tmp/gitee-ota
+          cd /tmp/gitee-ota
+          git init -b master
           git config user.name "KidGo CI"
           git config user.email "ci@kidgo.local"
+
+          cp "${GITHUB_WORKSPACE}/dist/index.html" index.html
+          cp "${GITHUB_WORKSPACE}/android-app/app/build/outputs/apk/release/app-release.apk" latest.apk
 
           python3 -c '
           import json, os, datetime
@@ -173,7 +139,7 @@ jobs:
               "apkVersionName": os.environ["APK_NAME"],
               "apkUrl": os.environ["APK_URL"],
               "webVersion": os.environ["TAG_NAME"],
-              "webUrl": os.environ["WEB_URL"] or ("https://gitee.com/" + os.environ["GITEE_OWNER"] + "/kid-go-updates/raw/master/index.html"),
+              "webUrl": os.environ["WEB_URL"],
               "releaseNotes": os.environ.get("COMMIT_MSG", "最新题库与体验优化").splitlines()[0][:120],
               "updatedAt": datetime.datetime.utcnow().strftime("%Y-%m-%dT%H:%M:%SZ")
           }
@@ -181,8 +147,10 @@ jobs:
               json.dump(manifest, f, ensure_ascii=False, indent=2)
           '
 
-          cp "${GITHUB_WORKSPACE}/dist/index.html" index.html
-          git add update.json index.html
-          git commit -m "chore(ota): publish ${TAG_NAME}" || true
-          git push origin master
+          cat update.json
+          git add update.json index.html latest.apk
+          git commit -m "chore(ota): publish ${TAG_NAME}"
+          GIT_TERMINAL_PROMPT=0 git remote add gitee "https://${GITEE_OWNER}:${GITEE_TOKEN}@gitee.com/${GITEE_OWNER}/${REPO}.git"
+          GIT_TERMINAL_PROMPT=0 git push --force gitee master
+          echo "Published OTA snapshot ${TAG_NAME} to Gitee successfully!"
 
