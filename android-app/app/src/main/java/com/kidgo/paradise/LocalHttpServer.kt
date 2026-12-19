@@ -4,6 +4,7 @@ import android.content.Context
 import android.util.Log
 import org.json.JSONObject
 import java.io.ByteArrayOutputStream
+import java.io.File
 import java.io.InputStream
 import java.io.OutputStream
 import java.net.InetAddress
@@ -135,6 +136,8 @@ class LocalHttpServer(
 
     private fun handleHealth(output: OutputStream) {
         val modelFile = engine.resolveModelFile()
+        val otaIndex = File(context.filesDir, "web/index.html")
+        val prefs = context.getSharedPreferences("kidgo_ota_prefs", Context.MODE_PRIVATE)
         val json = JSONObject().apply {
             put("ok", true)
             put("engineReady", engine.isReady)
@@ -142,6 +145,8 @@ class LocalHttpServer(
             put("modelReady", modelFile != null)
             put("modelPath", modelFile?.absolutePath ?: "")
             put("modelSizeBytes", modelFile?.length() ?: 0L)
+            put("hasOtaWeb", otaIndex.exists() && otaIndex.length() > 100_000L)
+            put("otaWebVersion", prefs.getString("applied_web_version", "") ?: "")
             put("lastError", engine.lastError ?: "")
         }
         writeJson(output, 200, json)
@@ -173,6 +178,18 @@ class LocalHttpServer(
 
     private fun serveStaticAsset(output: OutputStream, rawPath: String) {
         val cleanPath = rawPath.trimStart('/').ifEmpty { "index.html" }
+
+        // 1. Prefer OTA hot-updated file in filesDir/web/
+        val otaFile = File(context.filesDir, "web/$cleanPath")
+        if (otaFile.exists() && otaFile.isFile && otaFile.length() > 0L) {
+            try {
+                writeResponse(output, 200, "OK", guessMimeType(cleanPath), otaFile.readBytes())
+                return
+            } catch (_: Exception) {
+            }
+        }
+
+        // 2. Fallback to built-in APK assets/web/
         val assetPath = "web/$cleanPath"
         try {
             val bytes = context.assets.open(assetPath).use { it.readBytes() }
@@ -180,6 +197,11 @@ class LocalHttpServer(
         } catch (_: Exception) {
             // SPA fallback to index.html for unknown routes (skip missing binary assets)
             if (!cleanPath.contains('.')) {
+                val otaIndex = File(context.filesDir, "web/index.html")
+                if (otaIndex.exists() && otaIndex.length() > 0L) {
+                    writeResponse(output, 200, "OK", "text/html; charset=utf-8", otaIndex.readBytes())
+                    return
+                }
                 try {
                     val indexBytes = context.assets.open("web/index.html").use { it.readBytes() }
                     writeResponse(output, 200, "OK", "text/html; charset=utf-8", indexBytes)

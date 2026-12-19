@@ -1,6 +1,7 @@
 package com.kidgo.paradise
 
 import android.annotation.SuppressLint
+import android.app.AlertDialog
 import android.graphics.Color
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
@@ -47,6 +48,7 @@ class MainActivity : AppCompatActivity() {
 
     private lateinit var engine: KataGoEngine
     private lateinit var server: LocalHttpServer
+    private lateinit var updateManager: UpdateManager
     private lateinit var rootLayout: FrameLayout
     private lateinit var webView: WebView
 
@@ -77,6 +79,17 @@ class MainActivity : AppCompatActivity() {
         enableImmersiveFullscreen()
 
         engine = KataGoEngine(applicationContext)
+        updateManager = UpdateManager(this) { newVer ->
+            if (!isFinishing && !isDestroyed) {
+                AlertDialog.Builder(this)
+                    .setTitle("已自动更新至最新版")
+                    .setMessage("最新题库与界面（$newVer）已在后台下载完成，是否立即刷新生效？")
+                    .setPositiveButton("立即刷新") { _, _ -> webView.reload() }
+                    .setNegativeButton("稍后自动生效", null)
+                    .show()
+            }
+        }
+        updateManager.syncBuiltInVersionOnStartup()
         server = LocalHttpServer(applicationContext, engine, LOCAL_PORT)
         server.start()
 
@@ -125,6 +138,11 @@ class MainActivity : AppCompatActivity() {
         } else {
             showModelSetupOverlay()
         }
+
+        // Silent background update check via Gitee (never interrupts offline play)
+        rootLayout.postDelayed({
+            updateManager.checkForUpdates(silent = true)
+        }, 2000)
     }
 
     override fun onWindowFocusChanged(hasFocus: Boolean) {
@@ -159,6 +177,11 @@ class MainActivity : AppCompatActivity() {
         @JavascriptInterface
         fun openModelSetup() {
             runOnUiThread { showModelSetupOverlay() }
+        }
+
+        @JavascriptInterface
+        fun checkUpdate() {
+            runOnUiThread { updateManager.checkForUpdates(silent = false) }
         }
     }
 
