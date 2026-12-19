@@ -50,6 +50,9 @@ jobs:
 
           git clone --depth 1 --branch v1.15.3 https://github.com/lightvector/KataGo.git /tmp/katago
 
+          EIGEN_CMAKE_DIR=$(dirname $(find /usr -name "Eigen3Config.cmake" 2>/dev/null | head -n 1))
+          echo "Using Eigen3_DIR: $EIGEN_CMAKE_DIR"
+
           cmake /tmp/katago/cpp -B /tmp/katago-build -G Ninja \
             -DCMAKE_TOOLCHAIN_FILE="$NDK_PATH/build/cmake/android.toolchain.cmake" \
             -DANDROID_ABI=arm64-v8a \
@@ -58,7 +61,8 @@ jobs:
             -DCMAKE_BUILD_TYPE=Release \
             -DUSE_BACKEND=EIGEN \
             -DNO_GIT_REVISION=1 \
-            -DEIGEN3_INCLUDE_DIR=/usr/include/eigen3 \
+            -DEigen3_DIR="$EIGEN_CMAKE_DIR" \
+            -DCMAKE_FIND_ROOT_PATH_MODE_PACKAGE=BOTH \
             -DCMAKE_CXX_FLAGS="-O3"
 
           cmake --build /tmp/katago-build --target katago -j$(nproc)
