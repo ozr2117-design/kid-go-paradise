@@ -277,6 +277,27 @@ class AppRequestHandler(SimpleHTTPRequestHandler):
             self.wfile.write(json.dumps(data).encode("utf-8"))
             return
 
+        if parsed.path == "/api/model/human-sl":
+            model_path = os.path.join(DIR_PATH, "b18c384nbt-humanv0.bin.gz")
+            if not os.path.exists(model_path):
+                self.send_response(404)
+                self.end_headers()
+                self.wfile.write(b"Model not found")
+                return
+            file_size = os.path.getsize(model_path)
+            self.send_response(200)
+            self.send_header("Content-Type", "application/octet-stream")
+            self.send_header("Content-Length", str(file_size))
+            self.send_header("Content-Disposition", 'attachment; filename="b18c384nbt-humanv0.bin.gz"')
+            self.end_headers()
+            with open(model_path, "rb") as mf:
+                while True:
+                    chunk = mf.read(256 * 1024)
+                    if not chunk:
+                        break
+                    self.wfile.write(chunk)
+            return
+
         if parsed.path == "/api/last_game":
             self.send_response(200)
             self.send_header("Content-Type", "application/json; charset=utf-8")

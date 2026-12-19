@@ -29,8 +29,20 @@ class PcKataGoClientImpl {
   private lastCheckTime = 0;
   private checkingPromise: Promise<boolean> | null = null;
 
+  private isAndroidOfflineHost(): boolean {
+    if (typeof window === 'undefined') return false;
+    const w = window as unknown as { AndroidKataGo?: { isAndroidOfflineApp?: () => boolean } };
+    if (w.AndroidKataGo && typeof w.AndroidKataGo.isAndroidOfflineApp === 'function') {
+      return true;
+    }
+    return window.location.hostname === '127.0.0.1' && window.location.port === String(DEFAULT_PORT);
+  }
+
   public getSavedServerUrl(): string {
     if (typeof window !== 'undefined') {
+      if (this.isAndroidOfflineHost()) {
+        return `http://127.0.0.1:${DEFAULT_PORT}`;
+      }
       const saved = localStorage.getItem(STORAGE_KEY);
       if (saved) return saved;
       // If served directly from server.py (same host)
@@ -72,11 +84,14 @@ class PcKataGoClientImpl {
     if (!this.isOnline && now - this.lastCheckTime < 3000) return false;
 
     this.checkingPromise = (async () => {
-      const candidates = [
-        this.getSavedServerUrl(),
-        `http://${DEFAULT_LAN_IP}:${DEFAULT_PORT}`,
-        `http://localhost:${DEFAULT_PORT}`,
-      ];
+      const candidates = this.isAndroidOfflineHost()
+        ? [`http://127.0.0.1:${DEFAULT_PORT}`]
+        : [
+            this.getSavedServerUrl(),
+            `http://127.0.0.1:${DEFAULT_PORT}`,
+            `http://${DEFAULT_LAN_IP}:${DEFAULT_PORT}`,
+            `http://localhost:${DEFAULT_PORT}`,
+          ];
 
       // Deduplicate candidates
       const uniqueCandidates = Array.from(new Set(candidates));
