@@ -25,6 +25,17 @@ export const KidNavbar: React.FC<KidNavbarProps> = ({
   todayAllDone = false,
 }) => {
   const [isFullscreen, setIsFullscreen] = useState<boolean>(false);
+  const androidBridge =
+    typeof window !== 'undefined'
+      ? (window as unknown as {
+          AndroidKataGo?: {
+            isAndroidOfflineApp?: () => boolean;
+            checkUpdate?: () => void;
+            openModelSetup?: () => void;
+          };
+        }).AndroidKataGo
+      : undefined;
+  const isAndroidApp = Boolean(androidBridge?.isAndroidOfflineApp?.());
 
   useEffect(() => {
     const handleFsChange = () => {
@@ -147,14 +158,16 @@ export const KidNavbar: React.FC<KidNavbarProps> = ({
             坐标
           </button>
 
-          <button
-            onClick={toggleFullscreen}
-            title={isFullscreen ? '退出全屏' : '全屏下棋 (推荐平板使用)'}
-            className="flex items-center gap-0.5 px-1.5 sm:px-2 py-1 rounded-lg sm:rounded-xl bg-amber-600 hover:bg-amber-700 border border-amber-300 text-white font-bold text-xs shadow-sm transition whitespace-nowrap shrink-0"
-          >
-            {isFullscreen ? <Minimize className="w-3.5 h-3.5" /> : <Maximize className="w-3.5 h-3.5" />}
-            <span className="hidden sm:inline whitespace-nowrap">{isFullscreen ? '退出全屏' : '全屏'}</span>
-          </button>
+          {!isAndroidApp && (
+            <button
+              onClick={toggleFullscreen}
+              title={isFullscreen ? '退出全屏' : '全屏下棋 (推荐平板使用)'}
+              className="flex items-center gap-0.5 px-1.5 sm:px-2 py-1 rounded-lg sm:rounded-xl bg-amber-600 hover:bg-amber-700 border border-amber-300 text-white font-bold text-xs shadow-sm transition whitespace-nowrap shrink-0"
+            >
+              {isFullscreen ? <Minimize className="w-3.5 h-3.5" /> : <Maximize className="w-3.5 h-3.5" />}
+              <span className="hidden sm:inline whitespace-nowrap">{isFullscreen ? '退出全屏' : '全屏'}</span>
+            </button>
+          )}
 
           <button
             onClick={onToggleSound}
@@ -179,7 +192,7 @@ export const KidNavbar: React.FC<KidNavbarProps> = ({
             </button>
             <div className="text-3xl mb-1">🚀</div>
             <h3 className="text-lg font-black text-amber-950 font-cartoon">
-              版本与离线缓存更新
+              {isAndroidApp ? '在线更新与离线模型' : '版本与离线缓存更新'}
             </h3>
             <p className="text-xs font-bold text-amber-800/90 mt-1">
               当前版本：<span className="font-mono text-amber-900 bg-amber-200/80 px-1.5 py-0.5 rounded">{APP_VERSION}</span>
@@ -188,22 +201,50 @@ export const KidNavbar: React.FC<KidNavbarProps> = ({
               {APP_VERSION_TITLE}
             </p>
             <p className="text-[11px] text-amber-700 mt-2 leading-relaxed text-left">
-              💡 提示：如果平板上界面没有立即更新，点击下方黄色按钮可强制注销旧缓存并加载最新代码。
+              {isAndroidApp
+                ? '💡 联网打开 App 时会自动检查码云更新；如需立即手动检测，可点击下方按钮。'
+                : '💡 提示：如果平板上界面没有立即更新，点击下方黄色按钮可强制注销旧缓存并加载最新代码。'}
             </p>
             <div className="flex gap-2 mt-4">
-              <button
-                onClick={() => setVersionModalOpen(false)}
-                className="flex-1 py-2 rounded-xl bg-amber-200 hover:bg-amber-300 text-amber-900 font-bold text-xs transition active:scale-95"
-              >
-                我知道啦
-              </button>
-              <button
-                onClick={handleForceRefresh}
-                className="flex-1 py-2 rounded-xl bg-gradient-to-r from-amber-500 to-orange-500 hover:from-amber-600 hover:to-orange-600 text-white font-bold text-xs shadow-md transition active:scale-95 flex items-center justify-center gap-1"
-              >
-                <RefreshCw className="w-3.5 h-3.5" />
-                <span>立即刷新升级</span>
-              </button>
+              {isAndroidApp ? (
+                <>
+                  <button
+                    onClick={() => {
+                      setVersionModalOpen(false);
+                      androidBridge?.openModelSetup?.();
+                    }}
+                    className="flex-1 py-2 rounded-xl bg-amber-200 hover:bg-amber-300 text-amber-900 font-bold text-xs transition active:scale-95"
+                  >
+                    模型管理
+                  </button>
+                  <button
+                    onClick={() => {
+                      setVersionModalOpen(false);
+                      androidBridge?.checkUpdate?.();
+                    }}
+                    className="flex-1 py-2 rounded-xl bg-gradient-to-r from-amber-500 to-orange-500 hover:from-amber-600 hover:to-orange-600 text-white font-bold text-xs shadow-md transition active:scale-95 flex items-center justify-center gap-1"
+                  >
+                    <RefreshCw className="w-3.5 h-3.5" />
+                    <span>检查码云更新</span>
+                  </button>
+                </>
+              ) : (
+                <>
+                  <button
+                    onClick={() => setVersionModalOpen(false)}
+                    className="flex-1 py-2 rounded-xl bg-amber-200 hover:bg-amber-300 text-amber-900 font-bold text-xs transition active:scale-95"
+                  >
+                    我知道啦
+                  </button>
+                  <button
+                    onClick={handleForceRefresh}
+                    className="flex-1 py-2 rounded-xl bg-gradient-to-r from-amber-500 to-orange-500 hover:from-amber-600 hover:to-orange-600 text-white font-bold text-xs shadow-md transition active:scale-95 flex items-center justify-center gap-1"
+                  >
+                    <RefreshCw className="w-3.5 h-3.5" />
+                    <span>立即刷新升级</span>
+                  </button>
+                </>
+              )}
             </div>
           </div>
         </div>

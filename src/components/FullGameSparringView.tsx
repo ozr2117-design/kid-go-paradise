@@ -164,7 +164,10 @@ export const FullGameSparringView: React.FC<FullGameSparringViewProps> = ({
   // 防重复上传标记（每局至多保存并上传 D1 一次）
   const hasRecordedGameRef = useRef<boolean>(false);
 
-  // 局域网 PC 满血 KataGo 算力连接状态
+  // 局域网 PC 满血 KataGo 算力连接状态（在 Android 离线 App 中代表本地 ARM64 KataGo 引擎）
+  const isAndroidApp =
+    typeof window !== 'undefined' &&
+    Boolean((window as unknown as { AndroidKataGo?: { isAndroidOfflineApp?: () => boolean } }).AndroidKataGo?.isAndroidOfflineApp?.());
   const [isPcConnected, setIsPcConnected] = useState<boolean>(false);
 
   useEffect(() => {
@@ -716,7 +719,7 @@ export const FullGameSparringView: React.FC<FullGameSparringViewProps> = ({
                 </span>
                 {isPcConnected && (
                   <span className="block text-[9px] font-bold text-emerald-700 bg-emerald-100/90 px-1.5 py-0.5 rounded-md mt-0.5">
-                    ⚡ PC满血算力
+                    {isAndroidApp ? '⚡ 平板离线算力' : '⚡ PC满血算力'}
                   </span>
                 )}
               </div>
@@ -1228,10 +1231,14 @@ export const FullGameSparringView: React.FC<FullGameSparringViewProps> = ({
               {isPcConnected ? (
                 <span
                   className="text-[9px] font-bold text-emerald-800 bg-emerald-100/90 border border-emerald-300 px-1.5 py-0.5 rounded-full flex items-center gap-1 shadow-2xs"
-                  title="已直连局域网 PC 满血 KataGo Human-SL 算力 (192.168.10.135:8765)"
+                  title={
+                    isAndroidApp
+                      ? '已启用平板本地 ARM64 KataGo Human-SL 纯离线引擎'
+                      : '已直连局域网 PC 满血 KataGo Human-SL 算力 (192.168.10.135:8765)'
+                  }
                 >
                   <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-pulse"></span>
-                  <span>PC满血算力</span>
+                  <span>{isAndroidApp ? '平板离线算力' : 'PC满血算力'}</span>
                 </span>
               ) : (
                 <span
