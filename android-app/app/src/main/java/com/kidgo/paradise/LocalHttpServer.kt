@@ -159,9 +159,10 @@ class LocalHttpServer(
             val turn = payload.optString("turn", "white")
             val level = payload.optString("sparringLevel", "18k")
             val komi = payload.optDouble("komi", if (boardSize == 19) 7.5 else if (boardSize == 13) 5.5 else 3.5)
+            val includeCandidates = payload.optBoolean("includeCandidates", false)
             val moves = engine.parseMovesJson(payload.optJSONArray("moveHistory"))
 
-            val result = engine.generateMove(boardSize, moves, turn, level, komi)
+            val result = engine.generateMove(boardSize, moves, turn, level, komi, includeCandidates)
             writeJson(output, 200, result)
         } catch (e: Exception) {
             Log.e(TAG, "Move generation failed", e)

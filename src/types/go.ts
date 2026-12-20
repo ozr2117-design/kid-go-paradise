@@ -42,6 +42,8 @@ export type WinRuleMode = 'capture' | 'territory' | 'timed-capture';
 
 export type AISparringLevel = '23k' | '18k' | '17k' | '16k' | '15k' | 'novice' | 'club' | 'master' | 'grandmaster';
 
+export type AIPlayStyle = 'calm' | 'kid';
+
 export interface SparringProfile {
   id: AISparringLevel;
   name: string;

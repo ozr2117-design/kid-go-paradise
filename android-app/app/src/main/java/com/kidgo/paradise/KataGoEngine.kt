@@ -213,12 +213,22 @@ class KataGoEngine(private val context: Context) {
         return raw.trim()
     }
 
+    data class CandidateMove(
+        val x: Int,
+        val y: Int,
+        var prior: Double,
+        var visits: Int = 0,
+        var winrate: Double? = null,
+        var scoreLead: Double? = null
+    )
+
     fun generateMove(
         boardSize: Int,
         moveHistory: List<MoveRecord>,
         turn: String,
         level: String,
-        komi: Double
+        komi: Double,
+        includeCandidates: Boolean = false
     ): JSONObject = lock.withLock {
         val t0 = System.currentTimeMillis()
         if (!isReady || !isProcessAlive()) {
@@ -280,15 +290,99 @@ class KataGoEngine(private val context: Context) {
         }
 
         val aiColor = if (turn == "black") "B" else "W"
-        val res = sendCommandLocked("genmove $aiColor")
-        val durationMs = System.currentTimeMillis() - t0
 
-        val pt = gtpToPoint(res, boardSize)
-        if (pt != null) {
-            currentMoves.add(MoveRecord(pt.first, pt.second, turn))
+        if (!includeCandidates) {
+            val res = sendCommandLocked("genmove $aiColor")
+            val durationMs = System.currentTimeMillis() - t0
+
+            val pt = gtpToPoint(res, boardSize)
+            if (pt != null) {
+                currentMoves.add(MoveRecord(pt.first, pt.second, turn))
+            }
+
+            Log.i(TAG, "[$profile|t=$temp|${visits}v|${currentMoves.size}m] $res -> $pt in ${durationMs}ms (inc=$isIncremental)")
+
+            return@withLock JSONObject().apply {
+                put("ok", true)
+                if (pt != null) {
+                    put("move", JSONObject().apply {
+                        put("x", pt.first)
+                        put("y", pt.second)
+                    })
+                } else {
+                    put("move", JSONObject.NULL)
+                }
+                put("gtpMove", res)
+                put("profile", profile)
+                put("visits", visits)
+                put("temperature", temp)
+                put("durationMs", durationMs)
+            }
         }
 
-        Log.i(TAG, "[$profile|t=$temp|${visits}v|${currentMoves.size}m] $res -> $pt in ${durationMs}ms (inc=$isIncremental)")
+        // Multi-candidate mode (used by 同龄小朋友 playstyle re-ranker):
+        // 1. Run kata-raw-human-nn 0 first to extract full Human-SL policy & warm root NN cache
+        // 2. Run kata-search_analyze without mutating the board (reuses cached root NN eval)
+        val candidateMap = LinkedHashMap<String, CandidateMove>()
+        var passPrior = 0.0
+
+        val canQueryRawHumanNn = (moveHistory.isEmpty() && turn == "black") ||
+            (moveHistory.isNotEmpty() && moveHistory.last().color != turn)
+
+        if (canQueryRawHumanNn) {
+            try {
+                val rawOut = sendCommandLocked("kata-raw-human-nn 0")
+                val parsed = parseRawHumanNnPolicy(rawOut, boardSize)
+                passPrior = parsed.second
+                for (c in parsed.first) {
+                    candidateMap["${c.x},${c.y}"] = c
+                }
+            } catch (e: Exception) {
+                Log.w(TAG, "kata-raw-human-nn failed, continuing with search_analyze: ${e.message}")
+            }
+        }
+
+        val analyzeOut = sendCommandLocked("kata-search_analyze $aiColor maxmoves 12")
+        val (defaultGtp, searchInfos) = parseSearchAnalyze(analyzeOut, boardSize)
+        for (info in searchInfos) {
+            val key = "${info.x},${info.y}"
+            val existing = candidateMap[key]
+            if (existing != null) {
+                existing.visits = info.visits
+                existing.winrate = info.winrate
+                existing.scoreLead = info.scoreLead
+                if (existing.prior <= 0.0) existing.prior = info.prior
+            } else {
+                candidateMap[key] = info
+            }
+        }
+
+        val pt = gtpToPoint(defaultGtp, boardSize)
+        if (pt != null) {
+            val key = "${pt.first},${pt.second}"
+            if (!candidateMap.containsKey(key)) {
+                candidateMap[key] = CandidateMove(pt.first, pt.second, 0.05)
+            }
+        }
+
+        val sortedCandidates = candidateMap.values
+            .sortedWith(compareByDescending<CandidateMove> { it.prior }.thenByDescending { it.visits })
+            .take(32)
+
+        val candidatesArr = JSONArray()
+        for (c in sortedCandidates) {
+            candidatesArr.put(JSONObject().apply {
+                put("x", c.x)
+                put("y", c.y)
+                put("prior", c.prior)
+                if (c.visits > 0) put("visits", c.visits)
+                if (c.winrate != null) put("winrate", c.winrate)
+                if (c.scoreLead != null) put("scoreLead", c.scoreLead)
+            })
+        }
+
+        val durationMs = System.currentTimeMillis() - t0
+        Log.i(TAG, "[$profile|CANDIDATES|${visits}v|${currentMoves.size}m] default=$defaultGtp n=${sortedCandidates.size} in ${durationMs}ms (inc=$isIncremental)")
 
         JSONObject().apply {
             put("ok", true)
@@ -300,12 +394,92 @@ class KataGoEngine(private val context: Context) {
             } else {
                 put("move", JSONObject.NULL)
             }
-            put("gtpMove", res)
+            put("gtpMove", defaultGtp)
             put("profile", profile)
             put("visits", visits)
             put("temperature", temp)
+            put("passPrior", passPrior)
+            put("candidates", candidatesArr)
             put("durationMs", durationMs)
         }
+    }
+
+    private fun parseRawHumanNnPolicy(raw: String, boardSize: Int): Pair<List<CandidateMove>, Double> {
+        val lines = raw.lines().map { it.trim() }.filter { it.isNotEmpty() }
+        val policyIdx = lines.indexOf("policy")
+        if (policyIdx < 0 || policyIdx + boardSize >= lines.size) {
+            return Pair(emptyList(), 0.0)
+        }
+
+        val all = ArrayList<CandidateMove>(boardSize * boardSize)
+        for (y in 0 until boardSize) {
+            val tokens = lines[policyIdx + 1 + y].split(Regex("\\s+"))
+            if (tokens.size < boardSize) continue
+            for (x in 0 until boardSize) {
+                val tok = tokens[x]
+                if (tok.equals("NAN", ignoreCase = true)) continue
+                val p = tok.toDoubleOrNull() ?: continue
+                if (p > 0.0) {
+                    all.add(CandidateMove(x, y, p))
+                }
+            }
+        }
+
+        var passPrior = 0.0
+        for (i in (policyIdx + boardSize + 1) until lines.size) {
+            val l = lines[i]
+            if (l.startsWith("policyPass ")) {
+                passPrior = l.substringAfter("policyPass ").trim().toDoubleOrNull() ?: 0.0
+                break
+            }
+        }
+
+        val top = all.sortedByDescending { it.prior }.take(32)
+        return Pair(top, passPrior)
+    }
+
+    private fun parseSearchAnalyze(raw: String, boardSize: Int): Pair<String, List<CandidateMove>> {
+        val lines = raw.lines().map { it.trim() }.filter { it.isNotEmpty() }
+        var defaultGtp = "pass"
+        val infos = ArrayList<CandidateMove>()
+
+        for (line in lines) {
+            if (line.startsWith("play ")) {
+                defaultGtp = line.substringAfter("play ").trim()
+            } else if (line.contains("info move ")) {
+                val segments = line.split("info move ")
+                for (seg in segments) {
+                    val trimmed = seg.trim()
+                    if (trimmed.isEmpty()) continue
+                    val tokens = trimmed.split(Regex("\\s+"))
+                    if (tokens.isEmpty()) continue
+                    val pt = gtpToPoint(tokens[0], boardSize) ?: continue
+                    var visits = 0
+                    var prior = 0.0
+                    var winrate: Double? = null
+                    var scoreLead: Double? = null
+                    var i = 1
+                    while (i < tokens.size) {
+                        val tok = tokens[i]
+                        if (tok == "pv") break
+                        if (i + 1 < tokens.size) {
+                            when (tok) {
+                                "visits" -> { visits = tokens[i + 1].toIntOrNull() ?: 0; i += 2 }
+                                "prior" -> { prior = tokens[i + 1].toDoubleOrNull() ?: 0.0; i += 2 }
+                                "winrate" -> { winrate = tokens[i + 1].toDoubleOrNull(); i += 2 }
+                                "scoreLead" -> { scoreLead = tokens[i + 1].toDoubleOrNull(); i += 2 }
+                                else -> i += 1
+                            }
+                        } else {
+                            break
+                        }
+                    }
+                    infos.add(CandidateMove(pt.first, pt.second, prior, visits, winrate, scoreLead))
+                }
+            }
+        }
+
+        return Pair(defaultGtp, infos)
     }
 
     private fun pointToGtp(x: Int, y: Int, size: Int): String {

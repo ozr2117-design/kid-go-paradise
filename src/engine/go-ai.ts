@@ -1,7 +1,8 @@
-import { BoardSize, BoardState, Color, Point } from '../types/go';
+import { AIPlayStyle, BoardSize, BoardState, Color, Point } from '../types/go';
 import { GoCore } from './go-core';
 import { KataGoONNXEngine, RobotTier } from './neural/katago-onnx-engine';
 import { PcKataGoClient } from './pc-katago-client';
+import { KidMoveMood, selectKidPlaystyleMove } from './kid-playstyle';
 
 export type AIDifficulty = 'beginner' | 'intermediate' | 'advanced' | 'master' | 'grandmaster';
 export type AISparringLevel = '23k' | '18k' | '17k' | '16k' | '15k' | 'novice' | 'club' | 'master' | 'grandmaster';
@@ -9,8 +10,15 @@ export type AISparringLevel = '23k' | '18k' | '17k' | '16k' | '15k' | 'novice' |
 export interface AIMoveOptions {
   difficulty?: AIDifficulty;
   sparringLevel?: AISparringLevel;
+  playStyle?: AIPlayStyle;
   captureTarget?: number;
   isFullGame?: boolean;
+}
+
+export interface AIMoveDecision {
+  move: Point | null;
+  kidMood?: KidMoveMood;
+  debugReason?: string;
 }
 
 /**
@@ -78,6 +86,39 @@ export class GoAI {
     // B. FULL GAME SPARRING ROUTING (全盘对弈体系)
     // ========================================================
     return this.getFullGameSparringMove(state, color, opponentColor, legalMoves, options);
+  }
+
+  /**
+   * Asynchronous Entry returning both the chosen move and optional playstyle mood metadata.
+   */
+  static async getBestMoveDecisionAsync(
+    state: BoardState,
+    color: Color = state.turn,
+    options: AIMoveOptions = { difficulty: 'beginner' }
+  ): Promise<AIMoveDecision> {
+    if (state.isGameOver) return { move: null };
+
+    // Full-game sparring with "同龄小朋友" playstyle: request multi-candidates from KataGo and re-rank
+    if ((options.isFullGame || !options.captureTarget) && options.playStyle === 'kid') {
+      try {
+        const targetLevel = options.sparringLevel || (options.difficulty === 'grandmaster' ? '15k' : '18k');
+        const rich = await PcKataGoClient.requestMoveWithCandidates(state, color, targetLevel, true);
+        if (rich) {
+          const picked = selectKidPlaystyleMove(state, color, targetLevel, rich);
+          return {
+            move: picked.move,
+            kidMood: picked.mood,
+            debugReason: picked.debugReason,
+          };
+        }
+      } catch (e) {
+        // eslint-disable-next-line no-console
+        console.warn('[GoAI.getBestMoveDecisionAsync] Kid playstyle KataGo fallback:', e);
+      }
+    }
+
+    const move = await this.getBestMoveAsync(state, color, options);
+    return { move };
   }
 
   /**

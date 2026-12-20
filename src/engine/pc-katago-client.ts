@@ -9,6 +9,15 @@ export interface KataGoServerStatus {
   currentProfile: string;
 }
 
+export interface KataGoCandidateMove {
+  x: number;
+  y: number;
+  prior: number;
+  visits?: number;
+  winrate?: number;
+  scoreLead?: number;
+}
+
 export interface KataGoMoveResponse {
   ok: boolean;
   move: Point | null;
@@ -16,7 +25,16 @@ export interface KataGoMoveResponse {
   profile: string;
   visits: number;
   durationMs: number;
+  passPrior?: number;
+  candidates?: KataGoCandidateMove[];
   error?: string;
+}
+
+export interface KataGoRichMoveResult {
+  move: Point | null;
+  passPrior: number;
+  candidates: KataGoCandidateMove[];
+  durationMs: number;
 }
 
 const DEFAULT_LAN_IP = '192.168.10.135';
@@ -131,13 +149,27 @@ class PcKataGoClientImpl {
   }
 
   /**
-   * Request move from PC KataGo Human-SL engine.
+   * Request move from PC / Android offline KataGo Human-SL engine.
    */
   public async requestMove(
     state: BoardState,
     color: Color,
     level: AISparringLevel = '15k'
   ): Promise<Point | null> {
+    const rich = await this.requestMoveWithCandidates(state, color, level, false);
+    return rich ? rich.move : null;
+  }
+
+  /**
+   * Request move plus top Human-SL candidate moves for playstyle re-ranking.
+   * Gracefully degrades if talking to an older APK/server that omits `candidates`.
+   */
+  public async requestMoveWithCandidates(
+    state: BoardState,
+    color: Color,
+    level: AISparringLevel = '15k',
+    includeCandidates = true
+  ): Promise<KataGoRichMoveResult | null> {
     const available = await this.probeStatus();
     if (!available || !this.activeUrl) {
       return null;
@@ -163,6 +195,7 @@ class PcKataGoClientImpl {
       turn: color,
       sparringLevel: level,
       komi: hasHandicap ? 0.5 : state.size === 19 ? 7.5 : state.size === 13 ? 5.5 : 3.5,
+      includeCandidates,
     };
 
     const controller = new AbortController();
@@ -184,7 +217,12 @@ class PcKataGoClientImpl {
 
       const data = (await res.json()) as KataGoMoveResponse;
       if (data && data.ok) {
-        return data.move;
+        return {
+          move: data.move,
+          passPrior: typeof data.passPrior === 'number' ? data.passPrior : 0,
+          candidates: Array.isArray(data.candidates) ? data.candidates : [],
+          durationMs: data.durationMs || 0,
+        };
       }
       return null;
     } catch (e) {

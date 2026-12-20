@@ -5,12 +5,14 @@ import {
   Color,
   Point,
   AISparringLevel,
+  AIPlayStyle,
   SparringProfile,
   WinRuleMode,
   GameSettlementData,
 } from '../types/go';
 import { GoCore } from '../engine/go-core';
 import { GoAI } from '../engine/go-ai';
+import { getKidMoodDialogue } from '../engine/kid-playstyle';
 import { AiSensei } from '../engine/ai-sensei';
 import { SoundEngine } from '../engine/sound-engine';
 import { saveGameRecord, GameRecord } from '../engine/game-recorder';
@@ -81,16 +83,30 @@ interface FullGameSparringViewProps {
   onGoToDaily?: () => void;
 }
 
+const PLAYSTYLE_STORAGE_KEY = 'weiqi_ai_playstyle';
+
+function loadSavedPlayStyle(): AIPlayStyle {
+  if (typeof window === 'undefined') return 'kid';
+  try {
+    const saved = localStorage.getItem(PLAYSTYLE_STORAGE_KEY);
+    if (saved === 'calm' || saved === 'kid') return saved;
+  } catch {
+    // ignore storage error
+  }
+  return 'kid';
+}
+
 export const FullGameSparringView: React.FC<FullGameSparringViewProps> = ({
   showCoordinates,
   pipelineState,
   onStep2GameComplete,
   onGoToDaily,
 }) => {
-  // Default to 13x13 + 18K 小智机 ('novice')
+  // Default to 13x13 + 18K 小智机 ('novice') + 同龄小朋友棋风 (persisted)
   const [boardSize, setBoardSize] = useState<BoardSize>(13);
   const [playerColor, setPlayerColor] = useState<Color>('black');
   const [aiLevel, setAiLevel] = useState<AISparringLevel>('novice');
+  const [playStyle, setPlayStyle] = useState<AIPlayStyle>(() => loadSavedPlayStyle());
   const winRule: WinRuleMode = 'territory'; // 纯正 101 公开赛点目制：围地盘数子决胜
   const [handicapCount, setHandicapCount] = useState<number>(0); // 0 = even game (分先), 2, 3, 4, 9 stones
   const [showTerritoryHeatmap, setShowTerritoryHeatmap] = useState<boolean>(false); // 势力地图 / 看地盘视界
@@ -99,7 +115,12 @@ export const FullGameSparringView: React.FC<FullGameSparringViewProps> = ({
   const [boardState, setBoardState] = useState<BoardState>(() => GoCore.createEmptyBoard(13));
   const [isAiThinking, setIsAiThinking] = useState<boolean>(false);
   const [showLiberties, setShowLiberties] = useState<boolean>(false);
-  const [aiDialogue, setAiDialogue] = useState<string>('你好呀！今天我们下一盘，看谁能先达成目标！');
+  const [aiDialogue, setAiDialogue] = useState<string>(() =>
+    loadSavedPlayStyle() === 'kid'
+      ? '嗨！我是同龄小伙伴！先占个大角角，等会儿我们来一场贴身大战！'
+      : '你好呀！今天我们下一盘，看谁能先达成目标！'
+  );
+  const lastAiDialogueRef = useRef<string>('');
   const [statusMessage, setStatusMessage] = useState<string>('请在棋盘上落子开始！');
   const [settlementData, setSettlementData] = useState<GameSettlementData | null>(null);
   const [isSettlementOpen, setIsSettlementOpen] = useState<boolean>(false);
@@ -185,13 +206,42 @@ export const FullGameSparringView: React.FC<FullGameSparringViewProps> = ({
   }, []);
 
   const activeProfile = SPARRING_PROFILES.find((p) => p.id === aiLevel) || SPARRING_PROFILES[0];
+  const displayAvatar = playStyle === 'kid' ? '🧒' : activeProfile.avatar;
+  const recordOpponentName =
+    playStyle === 'kid' ? `${activeProfile.name}（同龄娃）` : activeProfile.name;
   const aiColor: Color = playerColor === 'black' ? 'white' : 'black';
 
   // AI Dialogue updater with automatic speech synthesis (建议 1)
   const updateAiDialogue = useCallback((text: string) => {
+    lastAiDialogueRef.current = text;
     setAiDialogue(text);
     SoundEngine.speakText(text);
   }, []);
+
+  const handleSelectPlayStyle = useCallback(
+    (style: AIPlayStyle) => {
+      if (style === playStyle) return;
+      SoundEngine.playStoneSound();
+      setPlayStyle(style);
+      try {
+        localStorage.setItem(PLAYSTYLE_STORAGE_KEY, style);
+      } catch {
+        // ignore storage error
+      }
+      const rankLabel = activeProfile.rank.split(' ')[0];
+      const msg =
+        style === 'kid'
+          ? `已切换为 ${rankLabel} 同龄小朋友棋风！接下来我要爱跟手、爱吃子，小心我的贴身冲断哦！`
+          : `已切换为 ${rankLabel} 冷静对标模式，稳扎稳打围地盘！`;
+      updateAiDialogue(msg);
+      setStatusMessage(
+        style === 'kid'
+          ? '🧒 同龄小朋友棋风已开启：有技术但爱跟手硬刚，抓紧破绽反击吧！'
+          : '🤖 冷静对标模式已开启：标准 101 稳健棋风'
+      );
+    },
+    [playStyle, activeProfile.rank, updateAiDialogue]
+  );
 
   // Countdown Timer Logic
   useEffect(() => {
@@ -251,7 +301,7 @@ export const FullGameSparringView: React.FC<FullGameSparringViewProps> = ({
           timestamp: Date.now(),
           boardSize,
           winRule: 'territory',
-          opponent: activeProfile.name,
+          opponent: recordOpponentName,
           aiLevel,
           playerColor,
           winner: myCaps > aiCaps ? 'player' : aiCaps > myCaps ? 'ai' : 'draw',
@@ -290,7 +340,9 @@ export const FullGameSparringView: React.FC<FullGameSparringViewProps> = ({
 
       if (handicap > 0) {
         const msg =
-          lvl === 'grandmaster'
+          playStyle === 'kid'
+            ? `让 ${handicap} 子呀！没问题，我最喜欢贴身比吃子啦，准备接招！`
+            : lvl === 'grandmaster'
             ? `我是 15K 冲锋机！今日为你开启让 ${handicap} 子冲段挑战，看你如何守住优势～⚔️`
             : `让 ${handicap} 子对弈！黑棋稳固占领星位，看白棋如何突围～`;
         setAiDialogue(msg);
@@ -302,8 +354,12 @@ export const FullGameSparringView: React.FC<FullGameSparringViewProps> = ({
           setStatusMessage('让子已就位，轮到白棋先行，请落子！');
         }
       } else {
+        const targetProfile = SPARRING_PROFILES.find((p) => p.id === lvl) || SPARRING_PROFILES[0];
+        const rankLabel = targetProfile.rank.split(' ')[0];
         const msg =
-          lvl === 'grandmaster'
+          playStyle === 'kid'
+            ? `我是 ${rankLabel} 同龄小伙伴！先占个大角角，等会儿我们来一场贴身大战！`
+            : lvl === 'grandmaster'
             ? '我是 15K 冲锋机！搭载 KataGo 大局直觉与点三三破空，来一场 101 高水准点目实战！⚔️'
             : lvl === 'master'
             ? '我是 16K 哨兵机！金角银边、棋形严密，来一场堂堂正正的正规点目对决！🛡️'
@@ -320,7 +376,7 @@ export const FullGameSparringView: React.FC<FullGameSparringViewProps> = ({
         }
       }
     },
-    [boardSize, playerColor, aiLevel, handicapCount, boardState, activeProfile.name]
+    [boardSize, playerColor, aiLevel, handicapCount, boardState, recordOpponentName, playStyle]
   );
 
   // Directly switch AI Opponent level with immediate voice and audio feedback
@@ -431,7 +487,7 @@ export const FullGameSparringView: React.FC<FullGameSparringViewProps> = ({
           timestamp: Date.now(),
           boardSize,
           winRule,
-          opponent: activeProfile.name,
+          opponent: recordOpponentName,
           aiLevel,
           playerColor,
           winner,
@@ -447,7 +503,7 @@ export const FullGameSparringView: React.FC<FullGameSparringViewProps> = ({
       // 标记今日流水线第 2 步完成
       onStep2GameComplete?.();
     },
-    [boardSize, playerColor, activeProfile.name, playerAttemptedPass, onStep2GameComplete]
+    [boardSize, playerColor, activeProfile.name, recordOpponentName, playerAttemptedPass, onStep2GameComplete]
   );
 
   // Player Move Handler (0 延迟丝滑落子)
@@ -479,11 +535,18 @@ export const FullGameSparringView: React.FC<FullGameSparringViewProps> = ({
     // Dynamic positive audio & visual reaction
     if (res.captured.length > 0) {
       SoundEngine.playCaptureSound();
-      const reactions = [
-        '哎呀！我的棋子被你吃掉了！这步吃子太漂亮了！',
-        '痛痛痛！你居然看穿了我的断点！',
-        '好厉害的打吃！我得小心了！',
-      ];
+      const reactions =
+        playStyle === 'kid'
+          ? [
+              '哎呀！被你吃到子啦，哼，我马上要反击回来！',
+              '哇你好厉害！看破我的破绽了，看我下一招！',
+              '痛痛痛！这块居然被你抓住了，我要小心咯！',
+            ]
+          : [
+              '哎呀！我的棋子被你吃掉了！这步吃子太漂亮了！',
+              '痛痛痛！你居然看穿了我的断点！',
+              '好厉害的打吃！我得小心了！',
+            ];
       updateAiDialogue(reactions[Math.floor(Math.random() * reactions.length)]);
       setStatusMessage(`你提掉了对方 ${res.captured.length} 颗棋子！`);
     } else {
@@ -511,10 +574,13 @@ export const FullGameSparringView: React.FC<FullGameSparringViewProps> = ({
             return;
           }
 
-          const aiMove = await GoAI.getBestMoveAsync(current, aiColor, {
+          const decision = await GoAI.getBestMoveDecisionAsync(current, aiColor, {
             sparringLevel: aiLevel,
             isFullGame: true,
+            playStyle,
           });
+          const aiMove = decision.move;
+          const kidMood = decision.kidMood;
 
           if (aiMove) {
             let effectiveMove = aiMove;
@@ -543,14 +609,30 @@ export const FullGameSparringView: React.FC<FullGameSparringViewProps> = ({
               const isDragon = aiLevel === 'grandmaster';
               const antiPassText = AiSensei.getAntiPassSpeech(activeProfile.name, isDragon);
               updateAiDialogue(antiPassText);
-              setStatusMessage(`🔥 【胜负手打入】${activeProfile.name} 识破停一手，落子于 (${aiMove.x + 1}, ${aiMove.y + 1}) 强势反扑！`);
+              setStatusMessage(`🔥 【胜负手打入】${activeProfile.name} 识破停一手，落子于 (${effectiveMove.x + 1}, ${effectiveMove.y + 1}) 强势反扑！`);
             } else if (res.captured.length > 0) {
               SoundEngine.playCaptureSound();
-              updateAiDialogue('嘿嘿，我也吃到了一颗棋子，接下来换你反击啦！');
+              const capLine =
+                playStyle === 'kid'
+                  ? getKidMoodDialogue('capture', lastAiDialogueRef.current)
+                  : '嘿嘿，我也吃到了一颗棋子，接下来换你反击啦！';
+              updateAiDialogue(capLine);
               setStatusMessage(`${activeProfile.name} 提掉了你 ${res.captured.length} 颗棋子！`);
             } else {
               SoundEngine.playStoneSound();
-              setStatusMessage(`${activeProfile.name} 落子于 (${aiMove.x + 1}, ${aiMove.y + 1})`);
+              if (playStyle === 'kid' && kidMood && kidMood !== 'normal') {
+                const shouldSpeak =
+                  kidMood === 'double_atari' ||
+                  kidMood === 'atari' ||
+                  kidMood === 'cut' ||
+                  kidMood === 'dragon_rescue' ||
+                  (kidMood === 'opening' && current.moveHistory.length <= 2) ||
+                  (kidMood === 'follow_fight' && Math.random() < 0.42);
+                if (shouldSpeak) {
+                  updateAiDialogue(getKidMoodDialogue(kidMood, lastAiDialogueRef.current));
+                }
+              }
+              setStatusMessage(`${activeProfile.name} 落子于 (${effectiveMove.x + 1}, ${effectiveMove.y + 1})`);
             }
 
             if (res.nextState.isGameOver) {
@@ -607,6 +689,7 @@ export const FullGameSparringView: React.FC<FullGameSparringViewProps> = ({
     isReviewMode,
     aiColor,
     aiLevel,
+    playStyle,
     winRule,
     activeProfile.name,
     playerColor,
@@ -708,7 +791,7 @@ export const FullGameSparringView: React.FC<FullGameSparringViewProps> = ({
             {/* Opponent Profile */}
             <div className="flex items-center md:flex-col md:items-center gap-2 pt-1">
               <div className="w-12 h-12 md:w-16 md:h-16 rounded-2xl bg-gradient-to-br from-amber-100 to-yellow-200 border-2 border-amber-400 flex items-center justify-center text-3xl md:text-4xl shadow-inner shrink-0">
-                {activeProfile.avatar}
+                {displayAvatar}
               </div>
               <div className="text-left md:text-center min-w-0">
                 <h3 className="font-black text-amber-950 text-sm md:text-base font-cartoon truncate">
@@ -716,6 +799,15 @@ export const FullGameSparringView: React.FC<FullGameSparringViewProps> = ({
                 </h3>
                 <span className="inline-block text-[10px] font-bold text-amber-800 bg-amber-100 px-2 py-0.5 rounded-full mt-0.5">
                   {activeProfile.rank}
+                </span>
+                <span
+                  className={`block text-[9px] font-black px-1.5 py-0.5 rounded-md mt-0.5 ${
+                    playStyle === 'kid'
+                      ? 'text-rose-800 bg-rose-100 border border-rose-200'
+                      : 'text-slate-700 bg-slate-100 border border-slate-200'
+                  }`}
+                >
+                  {playStyle === 'kid' ? '🧒 同龄小朋友棋风' : '🤖 冷静对标棋风'}
                 </span>
                 {isPcConnected && (
                   <span className="block text-[9px] font-bold text-emerald-700 bg-emerald-100/90 px-1.5 py-0.5 rounded-md mt-0.5">
@@ -1292,13 +1384,41 @@ export const FullGameSparringView: React.FC<FullGameSparringViewProps> = ({
               );
             })}
           </div>
+
+          {/* 极简二选一棋风切换：同龄小朋友（拟真好战） vs 冷静对标（101标准） */}
+          <div className="grid grid-cols-2 gap-1 pt-0.5 border-t border-amber-200/70">
+            <button
+              onClick={() => handleSelectPlayStyle('kid')}
+              className={`flex items-center justify-center gap-1 py-1 px-2 rounded-xl text-[11px] font-black transition-all cursor-pointer active:scale-95 ${
+                playStyle === 'kid'
+                  ? 'bg-gradient-to-r from-rose-500 to-orange-500 text-white shadow-sm ring-1 ring-rose-300'
+                  : 'bg-rose-50/80 hover:bg-rose-100 text-rose-900 border border-rose-200'
+              }`}
+              title="仿照同龄小朋友：有技术底子但爱跟手硬刚、爱叫吃切断，不爱冷静脱先"
+            >
+              <span>🧒</span>
+              <span>同龄小朋友</span>
+            </button>
+            <button
+              onClick={() => handleSelectPlayStyle('calm')}
+              className={`flex items-center justify-center gap-1 py-1 px-2 rounded-xl text-[11px] font-black transition-all cursor-pointer active:scale-95 ${
+                playStyle === 'calm'
+                  ? 'bg-gradient-to-r from-slate-700 to-slate-800 text-white shadow-sm ring-1 ring-slate-400'
+                  : 'bg-slate-50 hover:bg-slate-100 text-slate-700 border border-slate-200'
+              }`}
+              title="标准 101 围棋冷静机器棋风：大局均衡、稳健围空"
+            >
+              <span>🤖</span>
+              <span>冷静对标</span>
+            </button>
+          </div>
         </div>
 
         {/* Top Section 2: AI Avatar, Profile & Live Dialogue (紧凑优化，省去冗余大段文字，直出台词与状态) */}
         <div className="bg-white/95 rounded-2xl p-1.5 sm:p-2 border-2 border-amber-300 shadow-xs flex flex-col gap-1.5 shrink-0">
           <div className="flex items-center gap-2">
             <div className="w-8 h-8 rounded-xl bg-gradient-to-br from-amber-100 to-yellow-200 border-2 border-amber-400 flex items-center justify-center text-lg shadow-inner shrink-0">
-              {activeProfile.avatar}
+              {displayAvatar}
             </div>
             <div className="min-w-0 flex-1 flex items-center justify-between gap-1">
               <div className="flex items-center gap-1 min-w-0">
@@ -1306,7 +1426,7 @@ export const FullGameSparringView: React.FC<FullGameSparringViewProps> = ({
                   {activeProfile.name}
                 </h3>
                 <span className="text-[10px] font-bold text-amber-800 bg-amber-100 px-1.5 py-0.5 rounded-full shrink-0">
-                  {activeProfile.rank}
+                  {playStyle === 'kid' ? `${activeProfile.rank.split(' ')[0]} · 同龄娃` : activeProfile.rank}
                 </span>
               </div>
 

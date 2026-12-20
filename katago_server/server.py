@@ -151,7 +151,92 @@ class KataGoProcess:
             raise RuntimeError(f"GTP Error: {raw}")
         return raw.strip()
 
-    def generate_move(self, board_size: int, move_history: list, turn: str, level: str, komi: float = 7.5):
+    def _parse_raw_human_nn_policy(self, raw: str, board_size: int):
+        lines = [ln.strip() for ln in raw.splitlines() if ln.strip()]
+        try:
+            policy_idx = lines.index("policy")
+        except ValueError:
+            return [], 0.0
+        if policy_idx + board_size >= len(lines):
+            return [], 0.0
+
+        cands = []
+        for y in range(board_size):
+            tokens = lines[policy_idx + 1 + y].split()
+            if len(tokens) < board_size:
+                continue
+            for x in range(board_size):
+                tok = tokens[x]
+                if tok.upper() == "NAN":
+                    continue
+                try:
+                    p = float(tok)
+                except ValueError:
+                    continue
+                if p > 0.0:
+                    cands.append({"x": x, "y": y, "prior": p})
+
+        pass_prior = 0.0
+        for ln in lines[policy_idx + board_size + 1:]:
+            if ln.startswith("policyPass "):
+                try:
+                    pass_prior = float(ln.split()[1])
+                except Exception:
+                    pass_prior = 0.0
+                break
+
+        cands.sort(key=lambda item: item["prior"], reverse=True)
+        return cands[:32], pass_prior
+
+    def _parse_search_analyze(self, raw: str, board_size: int):
+        lines = [ln.strip() for ln in raw.splitlines() if ln.strip()]
+        default_gtp = "pass"
+        infos = []
+        for ln in lines:
+            if ln.startswith("play "):
+                default_gtp = ln[5:].strip()
+            elif "info move " in ln:
+                for seg in ln.split("info move "):
+                    seg = seg.strip()
+                    if not seg:
+                        continue
+                    tokens = seg.split()
+                    if not tokens:
+                        continue
+                    pt = gtp_to_point(tokens[0], board_size)
+                    if not pt:
+                        continue
+                    entry = {"x": pt["x"], "y": pt["y"], "prior": 0.0}
+                    i = 1
+                    while i + 1 < len(tokens):
+                        k, v = tokens[i], tokens[i + 1]
+                        if k == "visits":
+                            try:
+                                entry["visits"] = int(v)
+                            except ValueError:
+                                pass
+                        elif k == "prior":
+                            try:
+                                entry["prior"] = float(v)
+                            except ValueError:
+                                pass
+                        elif k == "winrate":
+                            try:
+                                entry["winrate"] = float(v)
+                            except ValueError:
+                                pass
+                        elif k == "scoreLead":
+                            try:
+                                entry["scoreLead"] = float(v)
+                            except ValueError:
+                                pass
+                        elif k == "pv":
+                            break
+                        i += 2
+                    infos.append(entry)
+        return default_gtp, infos
+
+    def generate_move(self, board_size: int, move_history: list, turn: str, level: str, komi: float = 7.5, include_candidates: bool = False):
         with self.lock:
             t0 = time.time()
             # Map level to Human-SL profile, visits & temperature
@@ -223,21 +308,73 @@ class KataGoProcess:
 
             # Request move
             ai_color = "B" if turn == "black" else "W"
-            res = self.send_command(f"genmove {ai_color}")
+            if not include_candidates:
+                res = self.send_command(f"genmove {ai_color}")
+                duration_ms = int((time.time() - t0) * 1000)
+
+                pt = gtp_to_point(res, board_size)
+                if pt:
+                    self.current_moves.append({"x": pt["x"], "y": pt["y"], "color": turn})
+
+                logger.info(f"[{profile}|t={temp}|{visits}v|{len(self.current_moves)}m] Move generated: {res} -> {pt} in {duration_ms}ms (incremental={is_incremental})")
+
+                return {
+                    "move": pt,
+                    "gtpMove": res,
+                    "profile": profile,
+                    "visits": visits,
+                    "temperature": temp,
+                    "durationMs": duration_ms
+                }
+
+            cand_map = {}
+            pass_prior = 0.0
+            can_query_raw = (len(move_history) == 0 and turn == "black") or (
+                len(move_history) > 0 and move_history[-1].get("color") != turn
+            )
+            if can_query_raw:
+                try:
+                    raw_out = self.send_command("kata-raw-human-nn 0")
+                    raw_cands, pass_prior = self._parse_raw_human_nn_policy(raw_out, board_size)
+                    for c in raw_cands:
+                        cand_map[(c["x"], c["y"])] = c
+                except Exception as e:
+                    logger.warning(f"kata-raw-human-nn failed: {e}")
+
+            analyze_out = self.send_command(f"kata-search_analyze {ai_color} maxmoves 12")
+            default_gtp, search_infos = self._parse_search_analyze(analyze_out, board_size)
+            for info in search_infos:
+                key = (info["x"], info["y"])
+                if key in cand_map:
+                    for field in ("visits", "winrate", "scoreLead"):
+                        if field in info:
+                            cand_map[key][field] = info[field]
+                    if cand_map[key].get("prior", 0.0) <= 0.0:
+                        cand_map[key]["prior"] = info.get("prior", 0.0)
+                else:
+                    cand_map[key] = info
+
+            pt = gtp_to_point(default_gtp, board_size)
+            if pt and (pt["x"], pt["y"]) not in cand_map:
+                cand_map[(pt["x"], pt["y"])] = {"x": pt["x"], "y": pt["y"], "prior": 0.05}
+
+            sorted_cands = sorted(
+                cand_map.values(),
+                key=lambda item: (item.get("prior", 0.0), item.get("visits", 0)),
+                reverse=True
+            )[:32]
+
             duration_ms = int((time.time() - t0) * 1000)
-
-            pt = gtp_to_point(res, board_size)
-            if pt:
-                self.current_moves.append({"x": pt["x"], "y": pt["y"], "color": turn})
-
-            logger.info(f"[{profile}|t={temp}|{visits}v|{len(self.current_moves)}m] Move generated: {res} -> {pt} in {duration_ms}ms (incremental={is_incremental})")
+            logger.info(f"[{profile}|CANDIDATES|{visits}v|{len(self.current_moves)}m] default={default_gtp} n={len(sorted_cands)} in {duration_ms}ms (incremental={is_incremental})")
 
             return {
                 "move": pt,
-                "gtpMove": res,
+                "gtpMove": default_gtp,
                 "profile": profile,
                 "visits": visits,
                 "temperature": temp,
+                "passPrior": pass_prior,
+                "candidates": sorted_cands,
                 "durationMs": duration_ms
             }
 
@@ -367,8 +504,11 @@ class AppRequestHandler(SimpleHTTPRequestHandler):
                 turn = payload.get("turn", "white")
                 level = payload.get("sparringLevel") or payload.get("level") or "18k"
                 komi = float(payload.get("komi", 7.5))
+                include_candidates = bool(payload.get("includeCandidates", False))
 
-                result = KATAGO_ENGINE.generate_move(board_size, move_history, turn, level, komi)
+                result = KATAGO_ENGINE.generate_move(
+                    board_size, move_history, turn, level, komi, include_candidates
+                )
 
                 self.send_response(200)
                 self.send_header("Content-Type", "application/json; charset=utf-8")
