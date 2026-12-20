@@ -183,6 +183,21 @@ class MainActivity : AppCompatActivity() {
         fun checkUpdate() {
             runOnUiThread { updateManager.checkForUpdates(silent = false) }
         }
+
+        @JavascriptInterface
+        fun exitApp() {
+            runOnUiThread {
+                try {
+                    server.stop()
+                    engine.shutdown()
+                } catch (_: Exception) {
+                }
+                finishAndRemoveTask()
+                rootLayout.postDelayed({
+                    kotlin.system.exitProcess(0)
+                }, 150)
+            }
+        }
     }
 
     private fun dp(value: Int): Int = TypedValue.applyDimension(

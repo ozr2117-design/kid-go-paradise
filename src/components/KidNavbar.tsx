@@ -32,6 +32,7 @@ export const KidNavbar: React.FC<KidNavbarProps> = ({
             isAndroidOfflineApp?: () => boolean;
             checkUpdate?: () => void;
             openModelSetup?: () => void;
+            exitApp?: () => void;
           };
         }).AndroidKataGo
       : undefined;
@@ -246,6 +247,17 @@ export const KidNavbar: React.FC<KidNavbarProps> = ({
                 </>
               )}
             </div>
+            {isAndroidApp && (
+              <button
+                onClick={() => {
+                  setVersionModalOpen(false);
+                  androidBridge?.exitApp?.();
+                }}
+                className="mt-2.5 w-full py-2 rounded-xl bg-red-50 hover:bg-red-100 text-red-700 border border-red-200 font-bold text-xs transition active:scale-95"
+              >
+                退出应用（关闭后台棋力引擎）
+              </button>
+            )}
           </div>
         </div>
       )}
