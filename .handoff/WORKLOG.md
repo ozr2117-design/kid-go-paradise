@@ -251,3 +251,18 @@
   4. `v9.65`（`2f5a37a`）：精准录入 2026-12-05 棋院学期总复习 12 道真题（含森森首错第 1/7/11 题），升级 `DailyChallengeView` 支持「黑 1 → 白 2 自动应手 → 黑 3/5 绝杀」多步互动，123 项题库测试全绿；
   5. `v9.66`（`977b7df`）：修复让子棋（让 2/3/4/9 子）未同步让子给 PC KataGo 导致 AI 下在让子星位卡死的 Bug，补齐 AI 非法点本地兜底，全盘实测通过。
 - **交接归档**：已更新 `.handoff/STATE.md` 与 `.handoff/WORKLOG.md` 并同步推送至 GitHub `master`。
+
+
+### 2026-12-19 21:41:00 (UTC+8) - 平板离线引擎方案评估、D1 棋谱复盘与 APK 方向对齐 (`/wrapup`)
+- **外部项目核实**：排除 `Wu590380/katago-go-web`（仍需电脑端 Node 跑 KataGo，且仅 b28/b18 职业模型无 Human-SL）与 `liangdabiao/go-game-ai`（AI 为 DeepSeek 文本大模型/贪心且无全盘围地对弈，仅 OGS 3564 关在线版可作课外玩具）。
+- **D1 棋谱复盘**：拉取最近 5 局（`#129` 至 `#133`，12-19 当晚对局尚未同步入库），回放 `#133`（13 路让 4 子对 18K）确诊终局 79 比 89 仅差 10 目，主因是 1 路填子 24 手及后半盘连丢 3/6/3 子；确认 `b18c384nbt-humanv0.bin.gz` 原生含 `rank_20k`，但现阶段咬住 18K 更有含金量，无需退回 20K。
+- **下一棒方向**：锁定「小米平板 6 Pro 纯离线 KataGo APK」评估与落地（复用现有前端与 Human-SL 模型，彻底摆脱笔记本电脑）。
+
+
+### 2026-12-20 10:22:00 (UTC+8) - 纯离线 ARM64 KataGo APK、码云双层在线更新与防误触退出全面收官 (`v9.67` 至 `v9.69`, `/wrapup`)
+- **核心变更**：
+  1. **纯离线 ARM64 KataGo APK (`v9.67`)**：新建极简原生 `android-app/`（~8.2 MB，固定签名 `default_release.keystore`），通过 GitHub Actions + Android NDK 交叉编译官方 `KataGo v1.15.3` ARM64 Eigen 二进制（`libkatago.so` 并缓存），采用单模型双用（`b18c384nbt-humanv0.bin.gz`），本机 `127.0.0.1:8765` 托管；支持首次启动公网直链 / 局域网 PC 秒传 / 本地文件三通道导入模型。
+  2. **码云 + GitHub 双层在线更新 (`v9.68`)**：新增 `UpdateManager.kt` + `FileProvider`，`LocalHttpServer.kt` 优先加载 `filesDir/web/` 热更文件；GitHub Actions 自动发 GitHub Release（APK 走 `gh-proxy.com` 国内加速）并向码云公开仓库 `ozr2117/kid-go-updates` 推送 `update.json` + `app.dat`（规避码云对 `.html` raw 的 `HTTP 451` 拦截）；前端精简掉 Android 端多余的顶栏「全屏」按钮，将算力标识正名为「平板离线算力」，左上角版本号接入原生「检查码云更新」与「模型管理」。
+  3. **防误触彻底退出与传谱核实 (`v9.69`)**：在左上角 `↻ v9.69` 弹窗底部新增「退出应用（关闭后台棋力引擎）」，调用 `finishAndRemoveTask()` + `exitProcess(0)` 彻底释放 `com.kidgo.paradise` 与 `libkatago.so`；核实 `cloud-recorder.ts` 对 `127.0.0.1:8765` 自动直连线上 D1 且支持断网暂存补传。
+  4. **Redmi K30 Pro 真机全闭环验证**：实测 13 路让 4 子 18K 至 15K 纯离线落子（热态 1.3s 至 3.4s）、无感覆盖升级保留 95 MB 模型、零重装 1 秒码云热更、防误触退出进程 100% 清空（`ALL_CLEAN_EXITED`），测毕自动退出并核验熄屏（`mWakefulness=Asleep`）。
+- **交接归档**：已更新 `.handoff/STATE.md` 与 `.handoff/WORKLOG.md` 并同步推送至 GitHub `master`。

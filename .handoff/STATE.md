@@ -2,53 +2,72 @@
 
 ## 1. 全局目标与当前总进度 (Overview & Progress)
 - **阶段目标**：寒假过渡期（2026-12 至 2027-01-20 开营前），助力森森（大三班）从“纯吃子”平滑过渡到“两眼做活、占角围空、稳步落子”，对接 **2027-01-20 至 01-29 寒假入门加强集训（19 至 15 级）** 与 **2027-02-25 春季基础精品 2 班（14 至 10 级）**；寒假班上 15K 后（2027-02 起）再开通新博少儿会员打真人实战。
-- **当前线上与构建版本 (`v9.66`, commit `977b7df`)**：
-  1. **极简 2 栏每日流水线 (`v9.60`)**：顶栏精简为「每日打卡」「全盘陪练」2 栏（默认直达「每日打卡」），形成 **第 1 步（每日 8 题打卡 + 白话分类总结）→ 第 2 步（AI 全盘实战 1 盘）→ 今日全部达成** 的无摩擦自主练习闭环；基础吃子旧题（第 0/1/2 章）已移出日常打卡池。
-  2. **错题双级自动回炉闭环 (`v9.61`)**：不新增独立错题本栏目，改为「8 题后当场错题闪电二刷清零 + 次日自动混入最多 3 道『错题复仇』题 + 次日一次过自动毕业」；修复全盘对弈 6 秒内重复上传 D1 的 Bug（`hasRecordedGameRef`）。
-  3. **对手阶梯校准与 PC KataGo 算气强化 (`v9.62` + `3713eb6`)**：下线偏弱的 `20K`，默认直通 `18K 小智机`（13 路）；PC 端 `katago_server/server.py` 校准为 `18K(rank_18k/2v/t=0.90)` → `17K(rank_17k/3v/t=0.80)` → `16K(rank_16k/4v/t=0.70)` → `15K(rank_15k/6v/t=0.60)`，杜绝残局白送大龙。
-  4. **0 延迟「鹰眼危险雷达」(`v9.64`)**：取消引发孩子抗拒的 2.5 秒乌龟硬等待，改为平时 0 延迟丝滑落子，仅在己方棋子被叫吃（剩 1 口气）时拉响红色警报条，并保留正向「鹰眼狙击手勋章」（均时 >= 2.5 秒）。
-  5. **学期总复习 12 道真题全量录入与多步互动 (`v9.65`)**：新增 `src/data/puzzles-semester-review.ts` 完整录入 2026-12-05 棋院学期总复习 12 题（标注森森首错第 1/7/11 题），升级 `DailyChallengeView.tsx` 支持「黑 1 → 白 2 自动应手 → 黑 3/5 绝杀」真实多步互动，`semester-review.test.ts` + 题库共 123 项测试全绿。
-  6. **让子棋 PC KataGo 同步修复 (`v9.66`)**：修复 `createHandicapBoard` 未将让子同步给 PC KataGo 导致 AI 下在让子星位卡死的 Bug，同步将让子局贴目设为 `0.5`，并补充 AI 非法落子本地兜底。
+- **当前线上与 APK 交付版本 (`v9.69`, commit `d1772f1`)**：
+  1. **纯离线 ARM64 KataGo APK 全面落地 (`v9.67`)**：新建极简原生 Android WebView 壳（`android-app/`，仅 ~8.2 MB，固定签名 `android-app/keystore/default_release.keystore`），内置 GitHub Actions 交叉编译的官方 `KataGo v1.15.3` ARM64 Eigen 二进制（`libkatago.so`），通过本机 `127.0.0.1:8765` 托管单模型双用（`-model` 与 `-human-model` 均加载 `b18c384nbt-humanv0.bin.gz`，95 MB），支持首次启动双通道模型落盘（公网直链 / 局域网 `server.py` 秒传 / 本地文件导入），彻底摆脱笔记本电脑。
+  2. **码云 + GitHub 双层在线更新闭环 (`v9.68`)**：
+     - 日常改前端/加题库：GitHub Actions 约 1.5 分钟自动编译并推送 `update.json` + `app.dat`（压缩仅 ~172 KB）至码云公开仓库 `https://gitee.com/ozr2117/kid-go-updates`，平板联网启动 1 秒后台静默热更落盘至 `filesDir/web/index.html`，无需重装 APK；
+     - 原生壳/引擎升级：GitHub Actions 内网秒发 GitHub Release 签名 APK 并写入 `gh-proxy.com` 国内加速直链至码云 `update.json`，平板一键弹窗下载并通过 `FileProvider` 无感覆盖安装（保留打卡记录与 95 MB 模型）。
+  3. **Android 端 UI 精简与防误触退出 (`v9.68` 至 `v9.69`)**：
+     - 隐藏 Android 离线 App 内多余的顶栏「全屏」按钮（App 已默认系统级沉浸横屏全屏）；
+     - 全盘陪练内绿色算力标签自动正名为「平板离线算力」；
+     - 左上角 `↻ v9.69` 弹窗接入原生「检查码云更新」「模型管理」及底部防误触「退出应用（关闭后台棋力引擎）」（调用 `finishAndRemoveTask()` + `exitProcess(0)` 彻底释放 ~1 GB 后台进程内存）；
+     - 已核实 `cloud-recorder.ts` 对 `127.0.0.1:8765` 强制走 `https://weiqi-kids.pages.dev/api/record` 上传 D1，断网暂存本地、下次连 Wi-Fi 自动补传。
+  4. **既有核心能力持续保留 (`v9.60` 至 `v9.66`)**：极简 2 栏每日流水线（8 题精选打卡 + 错题闪电二刷/次日复仇 → 1 盘全盘实战）、18K 至 15K 算气阶梯（`visits = 2 至 6`）、0 延迟「鹰眼危险雷达」、学期总复习 12 道多步真题、让子棋 `handicapStones` 与 `komi = 0.5` 同步。
 
 ---
 
 ## 2. 踩坑挑战与死胡同 (Challenges & Failed Attempts)
-1. **每手 2.5 秒硬等待（“乌龟模式”）引发 5 至 6 岁孩子强烈抗拒**：
-   - 实测森森极度排斥被强行卡住 2.5 秒不让落子；绝对不要再恢复每手硬锁倒计时。保持 0 延迟落子 + 仅在被叫吃（1 口气）时触发「鹰眼危险雷达」，配合家长口头引导“让 4 子稳稳下完 1 盘”。
-2. **让子棋未向 KataGo 传让子导致开局卡死**：
-   - `GoCore.createHandicapBoard` 只改 `grid` 不写 `moveHistory`；必须在 `BoardState.handicapStones` 记录初始让子，由 `PcKataGoClient.requestMove` 在发给 `server.py` 前置为黑棋 `play B` 序列，同时在 `FullGameSparringView.tsx` 保留 `res.error` 本地引擎兜底。
-3. **PC KataGo 18K 档位 `visits = 1` + `temp = 1.20` 导致残局失智白送 39 子大龙**：
-   - `visits = 1` 零步搜索在残局杀气中会频繁脱先送大龙，所有全盘档位必须保持 `visits >= 2`。
-4. **路由器 `GOOGLE-5G` 同频隔离与 HTTPS 混合内容拦截**：
-   - 小米平板必须连 `GOOGLE`（2.4G）并直接访问 `http://192.168.10.135:8765`；`katago_server/server.py` 随会话重启会停止，使用前需确认已拉起。
-5. **PowerShell 与 Git TLS**：
+1. **GitHub Actions 交叉编译 KataGo v1.15.3 (Android NDK) 的两个必坑点**：
+   - Android NDK toolchain 默认屏蔽宿主机包查找，必须动态定位 `Eigen3Config.cmake` 传入 `-DEigen3_DIR="$EIGEN_CMAKE_DIR" -DCMAKE_FIND_ROOT_PATH_MODE_PACKAGE=BOTH`；
+   - Android Bionic libc 编译 `core/sha2.cpp` 报错未定义字节序，必须加 `-DBYTE_ORDER=__BYTE_ORDER__ -DLITTLE_ENDIAN=__ORDER_LITTLE_ENDIAN__ -DBIG_ENDIAN=__ORDER_BIG_ENDIAN__`。
+2. **码云（Gitee）OTA 发布的三个实测风控坑（严禁再踩）**：
+   - **API 建仓默认强制私有**：即使传 `private: false` 创建，仍会变私有返回 `403`，必须再用 `PATCH` 设为 `private: false`（`ozr2117/kid-go-updates` 已设为公开）；
+   - **GitHub Actions 海外节点往码云传 8.2 MB APK 会超时**：切勿再往码云上传大 APK；改由 GitHub Release 内网秒传 + 码云仅承载 `update.json` 与 `app.dat`（172 KB 2 秒推完）；
+   - **码云禁止 raw 直链 `.html` 后缀（返回 `HTTP 451`）**：前端热更文件在码云仓库必须命名为 `app.dat`（内容仍为 `dist/index.html`，App 端校验 `<html` 头部后重命名为本地 `index.html`），绝不能改回 `index.html`！
+   - **码云 `git push` 认证格式**：必须使用 `https://${GITEE_OWNER}:${GITEE_TOKEN}@gitee.com/...` 并加 `GIT_TERMINAL_PROMPT=0`，不能用 GitHub 的 `oauth2:` 前缀。
+3. **本机 `npm ci` 与 lockfile 不同步**：GitHub Actions 必须用 `npm install --no-audit --no-fund`（Node 22），不要用 `npm ci`。
+4. **Redmi K30 Pro 真机测试后必须强制退程序并彻底熄屏**：
+   - 家长明确要求：**以后每次 K30 Pro 真机测试完毕，必须执行 `am force-stop com.kidgo.paradise; su -c 'svc power stayon false'; input keyevent 223` 并核验 `dumpsys power | grep mWakefulness=` 返回 `mWakefulness=Asleep`**，严禁留着亮屏。
+5. **既有教学与引擎红线（勿重复踩坑）**：
+   - 严禁恢复每手 2.5 秒硬等待“乌龟模式”（引发孩子强烈抗拒）；
+   - 18K 至 15K 全盘档位必须保持 `visits >= 2`（`visits = 1` 会残局白送大龙）；
    - PowerShell 分隔符用 `;` 不用 `&&`；`git push` 遇 OpenSSL EOF 加 `-c http.sslBackend=schannel`。
 
 ---
 
 ## 3. 跑通的成功经验 (Successes & Key Patterns)
-1. **D1 云端棋谱逐手回放诊断**：
-   - 通过 `https://api.cloudflare.com/client/v4/accounts/006960eb51dac6fb10e8b8b253083c1f/d1/database/87149d92-522c-4fe4-a4ed-6a6b9d4fef29/query`（Token 见 `functions/api/record.js`）可秒拉 `game_records` 回放提子、1 路废子、终局子+空，精准定位“吃子赢但数子输在没留空”等真实短板。
-2. **纸质讲义真题录入标准流程**：
-   - 先用 Python Pillow 裁切高分辨率行图 → 逐石核对坐标 → 用 `GoCore.playMove` 写 Vitest 数学合法性测试（如 `semester-review.test.ts`）验证每一步落子与提子 → 接入 `daily-challenges.ts` 每日轮换池。
-3. **单文件打包瘦身**：
-   - 隐藏冗余入口后，`dist/index.html` 稳定控制在 ~597 kB（gzip ~171 kB），`npm run build` 仅需 1 至 2 秒。
+1. **单模型双用大幅瘦身与提速**：
+   - KataGo 在 `humanSLChosenMoveProp = 1.0` 模式下实测 `-model b18c384nbt-humanv0.bin.gz -human-model b18c384nbt-humanv0.bin.gz` 100% 合法，省一半体积与内存；
+   - Redmi K30 Pro（骁龙 865）真机实测：冷启动就绪 4 至 5 秒，13 路让 4 子热态单步耗时 `18K(2v) ~1.3s`、`17K(3v) 1.97s`、`16K(4v) 2.43s`、`15K(6v) 3.43s`（小米平板 6 Pro 骁龙 8+ Gen 1 更快）。
+2. **Android 10+ 免 Root 执行原生二进制规范**：
+   - 将交叉编译的 `katago` 放入 `jniLibs/arm64-v8a/libkatago.so`，配合 `android:extractNativeLibs="true"` 与 `useLegacyPackaging = true`，通过 `applicationInfo.nativeLibraryDir` 启动，并开独立 daemon 线程持续消费 `stderr` 防死锁。
+3. **固定签名与无感覆盖升级**：
+   - 复用全局密钥库 `android-app/keystore/default_release.keystore`，`debug` 与 `release` 绑定同一 `signingConfig`，覆盖升级 100% 保留本地打卡进度与 95 MB 模型。
+4. **GitHub Actions 缓存加速与双层 OTA**：
+   - `actions/cache@v4` 已缓存编译好的 `libkatago.so`（key: `katago-v1.15.3-arm64-eigen-v1`），后续任何改动云端构建 + 发布到 GitHub Release & 码云仅需 **1 分 20 秒 至 1 分 40 秒**；
+   - GitHub Secrets 已托管 `GITEE_TOKEN` 与 `GITEE_OWNER`（`ozr2117`）。
+5. **D1 云端棋谱逐手回放诊断**：
+   - 通过 `https://api.cloudflare.com/client/v4/accounts/006960eb51dac6fb10e8b8b253083c1f/d1/database/87149d92-522c-4fe4-a4ed-6a6b9d4fef29/query`（Token 见 `functions/api/record.js`）可秒拉 `game_records` 回放提子、1 路废子、终局子+空。
 
 ---
 
 ## 4. 下一棒唯一待办 (Next Problem to Solve)
-- **下一阶段唯一待办**：按寒假前过渡节奏持续跟踪森森的云端 D1 棋谱（特别是「让 4 子 / 让 2 子」13 路全盘是否稳步拉长思考时间、开始留空与停一手）；若家长后续反馈仍需轻度防连点，可评估按需加一个可选的「1.2 秒轻瞄准开关」或将 PC KataGo 配置为 Windows 开机静默自启；若有棋院新讲义，按标准流程追加进每日打卡题池。
+- **当前无未完工程阻塞，进入日常实战追踪与迭代期**：
+  - 下一新窗口优先根据家长反馈执行其一：（A）拉取小米平板离线 APK 实战上传至 Cloudflare D1 的最新棋谱做针对性复盘与弱项加题（每次改题推送 `master` 后，平板 1 秒自动热更新，无需再重装 APK）；或（B）根据森森在寒假过渡期的实战表现，针对性补充「两眼做活 / 1 路防废子 / 官子收束」专项题库。
 
 ---
 
 ## 5. 核心重要文件清单 (Important Files ONLY)
-- `src/App.tsx`（默认入口 `'daily'`、每日 2 步流水线状态 `pipelineState` 联动）
-- `src/components/KidNavbar.tsx`（极简 2 栏导航：每日打卡 + 全盘陪练）
-- `src/components/DailyChallengeView.tsx`（8 题流水线、多步互动 `activeNode`、当场错题闪电二刷、分类白话总结弹窗）
-- `src/data/daily-challenges.ts`（每日 8 题均衡派题、`weiqi_mistake_queue_v1` 跨日错题复仇队列、`DAILY_TARGET_COUNT = 8`）
-- `src/data/puzzles-semester-review.ts`（2026-12-05 棋院学期总复习 12 道多步真题）
-- `src/components/FullGameSparringView.tsx`（18K 至 15K 全盘对弈、0 延迟鹰眼危险雷达、让子防卡死兜底、防重复上传 D1）
-- `src/engine/go-core.ts` 与 `src/engine/pc-katago-client.ts`（`handicapStones` 与 PC KataGo 同步）
-- `katago_server/server.py`（`ThreadingHTTPServer`，端口 `8765`，18K 至 15K 算气阶梯参数）
-- `src/engine/semester-review.test.ts`（12 道学期真题数学合法性测试）
-- `src/version.ts` 与 `public/sw.js`（当前版本 `v9.66`）
+- `.github/workflows/build-android-apk.yml`（云端交叉编译 ARM64 KataGo、签名打包 APK、发布 GitHub Release 与推送码云 `update.json` + `app.dat`）
+- `android-app/app/build.gradle.kts` 与 `android-app/app/src/main/AndroidManifest.xml`（`versionCode=969`、`versionName="9.69"`、固定签名、沉浸横屏、`FileProvider`）
+- `android-app/app/src/main/java/com/kidgo/paradise/KataGoEngine.kt`（托管 `libkatago.so`、单模型双用、18K 至 15K 阶梯与增量 GTP 同步）
+- `android-app/app/src/main/java/com/kidgo/paradise/LocalHttpServer.kt`（`127.0.0.1:8765` 服务、热更目录 `filesDir/web/` 优先加载、`/api/status`、`/api/move`、`/api/health`）
+- `android-app/app/src/main/java/com/kidgo/paradise/UpdateManager.kt`（码云双层在线更新调度：前端 `app.dat` 秒级热更 + APK 覆盖安装）
+- `android-app/app/src/main/java/com/kidgo/paradise/MainActivity.kt`（WebView 桥接 `AndroidKataGo`、首次模型导入双通道引导、防误触 `exitApp()`）
+- `src/components/KidNavbar.tsx`（极简 2 栏导航、Android 隐藏全屏键、左上角 `↻ v9.69` 弹窗含检查码云更新 / 模型管理 / 退出应用）
+- `src/components/FullGameSparringView.tsx`（18K 至 15K 全盘对弈、0 延迟鹰眼危险雷达、「平板离线算力」标识、让子防卡死兜底）
+- `src/engine/pc-katago-client.ts` 与 `src/engine/cloud-recorder.ts`（优先直连 `127.0.0.1:8765` 与线上 D1 棋谱直传/离线补传）
+- `src/components/DailyChallengeView.tsx`、`src/data/daily-challenges.ts`、`src/data/puzzles-semester-review.ts`（每日 8 题流水线、错题回炉、12 道多步学期真题）
+- `katago_server/server.py`（PC 端兼容服务 + `/api/model/human-sl` 局域网模型秒传端点）
+- `functions/api/record.js`（Cloudflare D1 棋谱上报与 REST 查询 Token）
+- `src/version.ts`（当前版本 `v9.69`）
