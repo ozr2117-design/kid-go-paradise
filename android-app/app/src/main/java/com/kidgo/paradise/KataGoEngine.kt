@@ -240,7 +240,7 @@ class KataGoEngine(private val context: Context) {
 
         val lvl = level.lowercase()
         val (profile, visits, temp) = when (lvl) {
-            "23k", "20k", "starter", "rookie" -> Triple("rank_20k", 1, 1.35)
+            "23k", "20k", "starter", "rookie" -> Triple("rank_20k", 2, 1.10)
             "18k", "novice", "beginner" -> Triple("rank_18k", 2, 0.90)
             "17k", "intermediate", "club" -> Triple("rank_17k", 3, 0.80)
             "16k", "master", "advanced" -> Triple("rank_16k", 4, 0.70)

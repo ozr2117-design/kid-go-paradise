@@ -59,6 +59,16 @@ export interface SenseiReviewData {
   tacticalScore: number;
 }
 
+export interface CoachDiagnosisData {
+  summary: string;
+  parentPraise: string;
+  tipForNextGame: string;
+  selfFillCount?: number;
+  firstLineWasteCount?: number;
+  ladderBanner?: string;
+  ladderEvent?: 'promoted' | 'demoted' | 'win_progress' | 'stay' | 'ignored_short_game';
+}
+
 export interface GameSettlementData {
   winner: 'player' | 'ai' | 'draw';
   winReason: string;
@@ -71,6 +81,7 @@ export interface GameSettlementData {
   titleBadge: string;
   stars: number;
   senseiReview?: SenseiReviewData;
+  coachDiagnosis?: CoachDiagnosisData;
 }
 
 

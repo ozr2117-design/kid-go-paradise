@@ -95,9 +95,43 @@ export const SparringSettlementModal: React.FC<SparringSettlementModalProps> = (
         </div>
 
         {/* Reason Banner */}
-        <p className="text-xs sm:text-sm font-bold text-amber-900 bg-yellow-200/60 p-2.5 rounded-2xl border border-yellow-300/80 mb-4">
+        <p className="text-xs sm:text-sm font-bold text-amber-900 bg-yellow-200/60 p-2.5 rounded-2xl border border-yellow-300/80 mb-3">
           {data.winReason}
         </p>
+
+        {/* 闯关天梯变化徽章 */}
+        {data.coachDiagnosis?.ladderBanner && (
+          <div
+            className={`text-xs font-black p-2.5 rounded-2xl border-2 mb-3 text-left leading-relaxed ${
+              data.coachDiagnosis.ladderEvent === 'promoted'
+                ? 'bg-emerald-50 border-emerald-400 text-emerald-900'
+                : data.coachDiagnosis.ladderEvent === 'demoted'
+                ? 'bg-sky-50 border-sky-300 text-sky-900'
+                : 'bg-amber-50 border-amber-300 text-amber-900'
+            }`}
+          >
+            {data.coachDiagnosis.ladderBanner}
+          </div>
+        )}
+
+        {/* 教练 1 句话白话复盘 + 家长直接照念夸奖词 */}
+        {data.coachDiagnosis && (
+          <div className="bg-white/95 rounded-2xl p-3 border-2 border-emerald-300 shadow-sm text-left mb-4 space-y-2">
+            <div className="text-xs font-black text-emerald-900 flex items-center gap-1.5 font-cartoon">
+              <span>围棋教练 1 句话白话诊断</span>
+            </div>
+            <p className="text-xs font-bold text-gray-800 leading-relaxed bg-emerald-50/70 p-2 rounded-xl border border-emerald-200/70">
+              {data.coachDiagnosis.summary}
+            </p>
+            <div className="text-[11px] font-bold text-amber-900 bg-amber-50/80 px-2.5 py-1.5 rounded-xl border border-amber-200">
+              下盘小目标：{data.coachDiagnosis.tipForNextGame}
+            </div>
+            <div className="text-[11px] font-bold text-rose-950 bg-rose-50/80 px-2.5 py-2 rounded-xl border border-rose-200 leading-relaxed">
+              <div className="text-[10px] font-black text-rose-700 mb-0.5">家长照着夸一句：</div>
+              “{data.coachDiagnosis.parentPraise}”
+            </div>
+          </div>
+        )}
 
         {/* Visual Statistics Cards Grid */}
         <div className="grid grid-cols-2 gap-2.5 text-center text-xs font-bold mb-5">

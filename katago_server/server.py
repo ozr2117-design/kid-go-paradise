@@ -243,8 +243,8 @@ class KataGoProcess:
             lvl = (level or "").lower()
             if lvl in ["23k", "20k", "starter", "rookie"]:
                 profile = "rank_20k"
-                visits = 1
-                temp = 1.35
+                visits = 2
+                temp = 1.10
             elif lvl in ["18k", "novice", "beginner"]:
                 profile = "rank_18k"
                 visits = 2

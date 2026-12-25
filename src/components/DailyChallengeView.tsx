@@ -287,7 +287,7 @@ export const DailyChallengeView: React.FC<DailyChallengeViewProps> = ({
           setIsSummaryModalOpen(true);
         }, 600);
       } else if (enteringImmediateReview) {
-        SoundEngine.speakText('8道题打完啦！现在进入错题闪电二刷，把刚才错的题再亲手走对一遍就通关！');
+        SoundEngine.speakText(`${DAILY_TARGET_COUNT}道题打完啦！现在进入错题闪电二刷，把刚才错的题再亲手走对一遍就通关！`);
         setTimeout(() => {
           setCurrentIndex(0);
         }, 1000);

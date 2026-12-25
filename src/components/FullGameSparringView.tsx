@@ -18,6 +18,17 @@ import { SoundEngine } from '../engine/sound-engine';
 import { saveGameRecord, GameRecord } from '../engine/game-recorder';
 import { uploadGameRecord } from '../engine/cloud-recorder';
 import { PcKataGoClient } from '../engine/pc-katago-client';
+import {
+  SPARRING_LADDER_STAGES,
+  LADDER_CHANGE_EVENT,
+  LadderProgressState,
+  loadLadderState,
+  getStageByIndex,
+  recordLadderGameResult,
+  getEffectiveKomi,
+  isPureSelfTerritoryFill,
+  generateCoachDiagnosis,
+} from '../engine/sparring-ladder';
 import { DailyPipelineState } from '../data/daily-challenges';
 import { GoBoard } from './GoBoard';
 import { SparringSettlementModal } from './SparringSettlementModal';
@@ -43,9 +54,17 @@ import {
   Minimize2,
   Maximize2,
   Trophy,
+  Lock,
 } from 'lucide-react';
 
 const SPARRING_PROFILES: SparringProfile[] = [
+  {
+    id: '23k',
+    name: '20K 启蒙机',
+    avatar: '🐣',
+    rank: '20K 围地启蒙',
+    description: '专为建立围地盘信心打造的 20K 启蒙对手！温和留出破绽但不乱送大龙，最适合练占角围边！',
+  },
   {
     id: 'novice',
     name: '18K 小智机',
@@ -102,26 +121,44 @@ export const FullGameSparringView: React.FC<FullGameSparringViewProps> = ({
   onStep2GameComplete,
   onGoToDaily,
 }) => {
-  // Default to 13x13 + 18K 小智机 ('novice') + 同龄小朋友棋风 (persisted)
-  const [boardSize, setBoardSize] = useState<BoardSize>(13);
+  // 自动闯关天梯状态（默认锁定主界面选级，从第 1 关 20K 让 4 子起步）
+  const [ladderState, setLadderState] = useState<LadderProgressState>(() => loadLadderState());
+  const currentStage = getStageByIndex(ladderState.stageIndex);
+  const nextStage =
+    ladderState.stageIndex + 1 < SPARRING_LADDER_STAGES.length
+      ? SPARRING_LADDER_STAGES[ladderState.stageIndex + 1]
+      : null;
+
+  // Default synced to current ladder stage + 13x13 默认开启彩色地盘热力图
+  const [boardSize, setBoardSize] = useState<BoardSize>(() => currentStage.boardSize);
   const [playerColor, setPlayerColor] = useState<Color>('black');
-  const [aiLevel, setAiLevel] = useState<AISparringLevel>('novice');
+  const [aiLevel, setAiLevel] = useState<AISparringLevel>(() => currentStage.aiLevel);
   const [playStyle, setPlayStyle] = useState<AIPlayStyle>(() => loadSavedPlayStyle());
   const winRule: WinRuleMode = 'territory'; // 纯正 101 公开赛点目制：围地盘数子决胜
-  const [handicapCount, setHandicapCount] = useState<number>(0); // 0 = even game (分先), 2, 3, 4, 9 stones
-  const [showTerritoryHeatmap, setShowTerritoryHeatmap] = useState<boolean>(false); // 势力地图 / 看地盘视界
+  const [handicapCount, setHandicapCount] = useState<number>(() => currentStage.handicap);
+  const [showTerritoryHeatmap, setShowTerritoryHeatmap] = useState<boolean>(true); // 默认开启地盘地毯视界
 
   // Runtime Game State
-  const [boardState, setBoardState] = useState<BoardState>(() => GoCore.createEmptyBoard(13));
+  const [boardState, setBoardState] = useState<BoardState>(() =>
+    currentStage.handicap > 0
+      ? GoCore.createHandicapBoard(currentStage.boardSize, currentStage.handicap)
+      : GoCore.createEmptyBoard(currentStage.boardSize)
+  );
   const [isAiThinking, setIsAiThinking] = useState<boolean>(false);
   const [showLiberties, setShowLiberties] = useState<boolean>(false);
   const [aiDialogue, setAiDialogue] = useState<string>(() =>
-    loadSavedPlayStyle() === 'kid'
+    currentStage.handicap > 0
+      ? `${currentStage.shortLabel}开局！${currentStage.goalHint}`
+      : loadSavedPlayStyle() === 'kid'
       ? '嗨！我是同龄小伙伴！先占个大角角，等会儿我们来一场贴身大战！'
       : '你好呀！今天我们下一盘，看谁能先达成目标！'
   );
   const lastAiDialogueRef = useRef<string>('');
-  const [statusMessage, setStatusMessage] = useState<string>('请在棋盘上落子开始！');
+  const [statusMessage, setStatusMessage] = useState<string>(() =>
+    currentStage.handicap > 0
+      ? `让 ${currentStage.handicap} 子已就位，AI（白棋）正在走第一手...`
+      : '请在棋盘上落子开始！'
+  );
   const [settlementData, setSettlementData] = useState<GameSettlementData | null>(null);
   const [isSettlementOpen, setIsSettlementOpen] = useState<boolean>(false);
 
@@ -133,9 +170,21 @@ export const FullGameSparringView: React.FC<FullGameSparringViewProps> = ({
   const [timerMode, setTimerMode] = useState<'off' | '30s'>('off');
   const [timeLeft, setTimeLeft] = useState<number>(30);
 
-  // 🦅 危险雷达（平时 0 延迟丝滑落子，仅当自己棋子被叫吃/剩 1 口气时亮起雷达警报）+ 鹰眼均时勋章
+  // 🦅 智能点刹 + 危险红圈雷达（平时 0 延迟；仅连环 3 手秒点停 2 秒深呼吸，或新出现 1 气危急棋块时红圈高亮停 1.5 秒）
   const [dangerRadarEnabled, setDangerRadarEnabled] = useState<boolean>(true);
-  const [dangerAlert, setDangerAlert] = useState<{ stoneCount: number } | null>(null);
+  const [dangerAlert, setDangerAlert] = useState<{ stoneCount: number; points: Point[] } | null>(null);
+  const [brakeNotice, setBrakeNotice] = useState<{ reason: 'fast' | 'atari'; message: string } | null>(null);
+  const brakeTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const fastStreakRef = useRef<number>(0);
+  const pendingFastBrakeRef = useRef<boolean>(false);
+  const prevDangerKeyRef = useRef<string>('');
+
+  // 💡 防自填自家铁空轻提示
+  const [selfFillBanner, setSelfFillBanner] = useState<string | null>(null);
+  const selfFillTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const selfFillCountRef = useRef<number>(0);
+  const lastSelfFillVoiceMoveRef = useRef<number>(-10);
+
   const [thinkTimesMs, setThinkTimesMs] = useState<number[]>([]);
   const turnStartAtRef = useRef<number>(Date.now());
 
@@ -145,27 +194,67 @@ export const FullGameSparringView: React.FC<FullGameSparringViewProps> = ({
     return Math.round((sum / thinkTimesMs.length / 1000) * 10) / 10;
   }, [thinkTimesMs]);
 
-  // 扫描玩家棋盘上是否存在只剩 1 口气（被叫吃）的危险棋块
-  const scanPlayerAtariDanger = useCallback((state: BoardState, pColor: Color): { stoneCount: number } | null => {
-    const visited = new Set<string>();
-    let maxDangerStones = 0;
-    for (let y = 0; y < state.size; y++) {
-      for (let x = 0; x < state.size; x++) {
-        if (state.grid[y][x] !== pColor) continue;
-        const key = `${x},${y}`;
-        if (visited.has(key)) continue;
-        const grp = GoCore.findGroup(state.grid, { x, y });
-        if (!grp) continue;
-        for (const s of grp.points) {
-          visited.add(`${s.x},${s.y}`);
-        }
-        if (grp.liberties.length === 1 && grp.points.length > maxDangerStones) {
-          maxDangerStones = grp.points.length;
+  const clearSmartBrake = useCallback(() => {
+    if (brakeTimerRef.current) {
+      clearTimeout(brakeTimerRef.current);
+      brakeTimerRef.current = null;
+    }
+    setBrakeNotice(null);
+  }, []);
+
+  const triggerSmartBrake = useCallback(
+    (reason: 'fast' | 'atari', message: string, durationMs: number, speak?: string) => {
+      if (brakeTimerRef.current) {
+        clearTimeout(brakeTimerRef.current);
+      }
+      setBrakeNotice({ reason, message });
+      if (speak) {
+        SoundEngine.speakText(speak);
+      }
+      brakeTimerRef.current = setTimeout(() => {
+        setBrakeNotice(null);
+        brakeTimerRef.current = null;
+        turnStartAtRef.current = Date.now();
+      }, durationMs);
+    },
+    []
+  );
+
+  useEffect(() => {
+    return () => {
+      if (brakeTimerRef.current) clearTimeout(brakeTimerRef.current);
+      if (selfFillTimerRef.current) clearTimeout(selfFillTimerRef.current);
+    };
+  }, []);
+
+  // 扫描玩家棋盘上所有只剩 1 口气（被叫吃）的危险棋块及其坐标
+  const scanPlayerAtariDanger = useCallback(
+    (state: BoardState, pColor: Color): { stoneCount: number; points: Point[] } | null => {
+      const visited = new Set<string>();
+      let maxDangerStones = 0;
+      const dangerPoints: Point[] = [];
+      for (let y = 0; y < state.size; y++) {
+        for (let x = 0; x < state.size; x++) {
+          if (state.grid[y][x] !== pColor) continue;
+          const key = `${x},${y}`;
+          if (visited.has(key)) continue;
+          const grp = GoCore.findGroup(state.grid, { x, y });
+          if (!grp) continue;
+          for (const s of grp.points) {
+            visited.add(`${s.x},${s.y}`);
+          }
+          if (grp.liberties.length === 1) {
+            dangerPoints.push(...grp.points);
+            if (grp.points.length > maxDangerStones) {
+              maxDangerStones = grp.points.length;
+            }
+          }
         }
       }
-    }
-    return maxDangerStones > 0 ? { stoneCount: maxDangerStones } : null;
-  }, []);
+      return dangerPoints.length > 0 ? { stoneCount: maxDangerStones, points: dangerPoints } : null;
+    },
+    []
+  );
 
   // 19路全屏沉浸对弈状态 (针对小米平板 6 Pro 深度定制)
   const [isPlayingFullscreen, setIsPlayingFullscreen] = useState<boolean>(false);
@@ -315,6 +404,13 @@ export const FullGameSparringView: React.FC<FullGameSparringViewProps> = ({
       }
 
       hasRecordedGameRef.current = false;
+      clearSmartBrake();
+      fastStreakRef.current = 0;
+      pendingFastBrakeRef.current = false;
+      prevDangerKeyRef.current = '';
+      selfFillCountRef.current = 0;
+      lastSelfFillVoiceMoveRef.current = -10;
+      setSelfFillBanner(null);
       setDangerAlert(null);
       setThinkTimesMs([]);
       turnStartAtRef.current = Date.now();
@@ -359,6 +455,8 @@ export const FullGameSparringView: React.FC<FullGameSparringViewProps> = ({
         const msg =
           playStyle === 'kid'
             ? `我是 ${rankLabel} 同龄小伙伴！先占个大角角，等会儿我们来一场贴身大战！`
+            : lvl === '23k'
+            ? '我是 20K 启蒙机！咱们一起占大角、围绿地毯，开开心心下围棋！🐣'
             : lvl === 'grandmaster'
             ? '我是 15K 冲锋机！搭载 KataGo 大局直觉与点三三破空，来一场 101 高水准点目实战！⚔️'
             : lvl === 'master'
@@ -376,8 +474,27 @@ export const FullGameSparringView: React.FC<FullGameSparringViewProps> = ({
         }
       }
     },
-    [boardSize, playerColor, aiLevel, handicapCount, boardState, recordOpponentName, playStyle]
+    [boardSize, playerColor, aiLevel, handicapCount, boardState, recordOpponentName, playStyle, clearSmartBrake]
   );
+
+  // 监听家长后台在版本号弹窗里手动调整关卡或切换自由选级模式
+  const startNewGameRef = useRef(startNewGame);
+  startNewGameRef.current = startNewGame;
+  const lastSyncedStageIdxRef = useRef<number>(ladderState.stageIndex);
+
+  useEffect(() => {
+    const onLadderChanged = () => {
+      const next = loadLadderState();
+      setLadderState(next);
+      if (next.stageIndex !== lastSyncedStageIdxRef.current) {
+        lastSyncedStageIdxRef.current = next.stageIndex;
+        const st = getStageByIndex(next.stageIndex);
+        startNewGameRef.current(st.boardSize, 'black', st.aiLevel, st.handicap);
+      }
+    };
+    window.addEventListener(LADDER_CHANGE_EVENT, onLadderChanged);
+    return () => window.removeEventListener(LADDER_CHANGE_EVENT, onLadderChanged);
+  }, []);
 
   // Directly switch AI Opponent level with immediate voice and audio feedback
   const handleSelectLevel = useCallback(
@@ -405,8 +522,9 @@ export const FullGameSparringView: React.FC<FullGameSparringViewProps> = ({
   // Trigger End Game and generate rich settlement data
   const triggerEndGame = useCallback(
     (finalState: BoardState, reason?: string, manualWinner?: 'player' | 'ai') => {
+      clearSmartBrake();
       const est = GoCore.estimateTerritory(finalState);
-      const komi = boardSize === 19 ? 7.5 : boardSize === 13 ? 5.5 : 3.5;
+      const komi = getEffectiveKomi(boardSize, handicapCount);
       const isPlayerBlack = playerColor === 'black';
 
       const playerCaptures = isPlayerBlack ? finalState.captures.black : finalState.captures.white;
@@ -423,7 +541,7 @@ export const FullGameSparringView: React.FC<FullGameSparringViewProps> = ({
       if (manualWinner) {
         winner = manualWinner;
       } else {
-        // Territory mode (101 公开赛数子点目标准)
+        // Territory mode (101 公开赛数子点目标准，让子棋自动按 0.5 目贴目)
         if (playerTerritory > aiTerritory) {
           winner = 'player';
           finalReason = `🏆 终局点目以 ${playerTerritory.toFixed(1)} 目领先 ${activeProfile.name} (${aiTerritory.toFixed(1)} 目)！`;
@@ -464,6 +582,28 @@ export const FullGameSparringView: React.FC<FullGameSparringViewProps> = ({
         playerAttemptedPass
       );
 
+      // 🎯 教练 1 句话白话诊断 + 家长直接照念夸奖词
+      const diag = generateCoachDiagnosis({
+        finalState,
+        playerColor,
+        winner,
+        playerCaptures,
+        aiCaptures,
+        selfFillCount: selfFillCountRef.current,
+        avgThinkSec,
+      });
+
+      // 🏆 更新自动闯关升降梯（每局仅计一次）
+      let ladderBanner: string | undefined;
+      let ladderEvent: 'promoted' | 'demoted' | 'win_progress' | 'stay' | 'ignored_short_game' | undefined;
+      if (!hasRecordedGameRef.current && !ladderState.parentFreeSelect) {
+        const ladderRes = recordLadderGameResult(winner, finalState.moveHistory.length);
+        setLadderState(ladderRes.state);
+        lastSyncedStageIdxRef.current = ladderRes.state.stageIndex;
+        ladderBanner = ladderRes.bannerText;
+        ladderEvent = ladderRes.event;
+      }
+
       // 🦅 鹰眼狙击手正向荣誉反馈（只奖励不批评）
       const paceNote =
         thinkTimesMs.length >= 5 && avgThinkSec >= 2.5
@@ -476,6 +616,15 @@ export const FullGameSparringView: React.FC<FullGameSparringViewProps> = ({
           ? `${baseSettlement.winReason} ${paceNote}`
           : baseSettlement.winReason,
         senseiReview,
+        coachDiagnosis: {
+          summary: diag.summary,
+          parentPraise: diag.parentPraise,
+          tipForNextGame: diag.tipForNextGame,
+          selfFillCount: diag.selfFillCount,
+          firstLineWasteCount: diag.firstLineWasteCount,
+          ladderBanner,
+          ladderEvent,
+        },
       });
       setIsSettlementOpen(true);
 
@@ -503,17 +652,33 @@ export const FullGameSparringView: React.FC<FullGameSparringViewProps> = ({
       // 标记今日流水线第 2 步完成
       onStep2GameComplete?.();
     },
-    [boardSize, playerColor, activeProfile.name, recordOpponentName, playerAttemptedPass, onStep2GameComplete]
+    [
+      boardSize,
+      handicapCount,
+      playerColor,
+      activeProfile.name,
+      recordOpponentName,
+      aiLevel,
+      playerAttemptedPass,
+      onStep2GameComplete,
+      avgThinkSec,
+      thinkTimesMs.length,
+      ladderState.parentFreeSelect,
+      clearSmartBrake,
+    ]
   );
 
-  // Player Move Handler (0 延迟丝滑落子)
+  // Player Move Handler (平时 0 延迟丝滑落子 + 智能点刹 + 防自填自家空轻提示)
   const handlePlayerMove = (point: Point) => {
-    if (boardState.isGameOver || boardState.turn !== playerColor || isAiThinking || isReviewMode) return;
+    if (boardState.isGameOver || boardState.turn !== playerColor || isAiThinking || isReviewMode || brakeNotice) return;
 
     // 19 路对弈首手落子时，自动平滑切入全屏大棋盘（纯净视口顶格，无系统黑条）
     if (boardSize === 19 && !isPlayingFullscreen && boardState.moveHistory.length === 0) {
       setIsPlayingFullscreen(true);
     }
+
+    // 落子前检测是否属于“往自己 100% 围死的铁空里自填废子”
+    const fillingOwnSafeTerritory = isPureSelfTerritoryFill(boardState, point, playerColor);
 
     const res = GoCore.playMove(boardState, point, playerColor);
     if (res.error) {
@@ -522,12 +687,34 @@ export const FullGameSparringView: React.FC<FullGameSparringViewProps> = ({
       return;
     }
 
-    // 记录本手思考时长（忽略超过 60 秒的离屏挂机）
+    // 记录本手思考时长（忽略超过 60 秒的离屏挂机），统计连环秒点用于「智能点刹」
     const elapsed = Date.now() - turnStartAtRef.current;
     if (elapsed > 0 && elapsed < 60000) {
       setThinkTimesMs((prev) => [...prev, elapsed]);
+      if (elapsed < 1200) {
+        fastStreakRef.current += 1;
+        if (fastStreakRef.current >= 3) {
+          pendingFastBrakeRef.current = true;
+          fastStreakRef.current = 0;
+        }
+      } else {
+        fastStreakRef.current = 0;
+      }
     }
     setDangerAlert(null);
+
+    // 若往自家安全绿地毯里自填废子（且没有提子），给出温和语音与顶部轻提示
+    if (fillingOwnSafeTerritory && res.captured.length === 0) {
+      selfFillCountRef.current += 1;
+      const tipText = '这块绿地毯已经是你的安全地盘啦，不用再放棋子，快去外面抢更大的角和边吧！';
+      setSelfFillBanner(tipText);
+      if (selfFillTimerRef.current) clearTimeout(selfFillTimerRef.current);
+      selfFillTimerRef.current = setTimeout(() => setSelfFillBanner(null), 4200);
+      if (res.nextState.moveHistory.length - lastSelfFillVoiceMoveRef.current >= 3) {
+        lastSelfFillVoiceMoveRef.current = res.nextState.moveHistory.length;
+        SoundEngine.speakText(tipText);
+      }
+    }
 
     setBoardState(res.nextState);
     setCanUndoTurn(true);
@@ -638,19 +825,53 @@ export const FullGameSparringView: React.FC<FullGameSparringViewProps> = ({
             if (res.nextState.isGameOver) {
               triggerEndGame(res.nextState);
             } else {
-              // AI 落子完成，开始记录思考时长；仅当玩家有棋子被叫吃（剩 1 口气）时拉响鹰眼危险雷达
+              // AI 落子完成，开始记录思考时长 + 智能点刹（新出现 1 气危险块 1.5s 缓冲，或连环 3 手秒点 2s 深呼吸）
               turnStartAtRef.current = Date.now();
               if (dangerRadarEnabled) {
                 const danger = scanPlayerAtariDanger(res.nextState, playerColor);
                 setDangerAlert(danger);
+                const dangerKey = danger
+                  ? danger.points.map((p) => `${p.x},${p.y}`).sort().join('|')
+                  : '';
+                if (danger && dangerKey !== prevDangerKeyRef.current) {
+                  prevDangerKeyRef.current = dangerKey;
+                  pendingFastBrakeRef.current = false;
+                  triggerSmartBrake(
+                    'atari',
+                    `红圈里的 ${danger.stoneCount} 颗棋子只剩 1 口气啦！先看清再救它（1.5 秒缓冲）`,
+                    1500,
+                    '红圈里的棋子只剩一口气啦，先看清再救它！'
+                  );
+                } else {
+                  prevDangerKeyRef.current = dangerKey;
+                  if (pendingFastBrakeRef.current) {
+                    pendingFastBrakeRef.current = false;
+                    triggerSmartBrake(
+                      'fast',
+                      '哇下太快啦，棋子追不上你了！深呼吸 2 秒，瞄一眼彩色地毯再出手～',
+                      2000,
+                      '哇下太快啦！深呼吸两秒，瞄一眼地毯再出手！'
+                    );
+                  }
+                }
               } else {
                 setDangerAlert(null);
+                prevDangerKeyRef.current = '';
+                if (pendingFastBrakeRef.current) {
+                  pendingFastBrakeRef.current = false;
+                  triggerSmartBrake(
+                    'fast',
+                    '哇下太快啦，棋子追不上你了！深呼吸 2 秒，瞄一眼彩色地毯再出手～',
+                    2000,
+                    '哇下太快啦！深呼吸两秒，瞄一眼地毯再出手！'
+                  );
+                }
               }
             }
           } else {
-            // AI 没有合法的非真眼可下之步：正规点目终局处理
+            // AI 没有合法的非真眼可下之步：正规点目终局处理（让子棋使用 0.5 目贴目）
             const est = GoCore.estimateTerritory(current);
-            const komi = current.size === 19 ? 7.5 : current.size === 13 ? 5.5 : 3.5;
+            const komi = getEffectiveKomi(current.size, handicapCount);
             const myScore = aiColor === 'black' ? est.black : est.white + komi;
             const oppScore = aiColor === 'black' ? est.white + komi : est.black;
 
@@ -691,10 +912,14 @@ export const FullGameSparringView: React.FC<FullGameSparringViewProps> = ({
     aiLevel,
     playStyle,
     winRule,
+    handicapCount,
+    dangerRadarEnabled,
     activeProfile.name,
     playerColor,
     triggerEndGame,
     updateAiDialogue,
+    scanPlayerAtariDanger,
+    triggerSmartBrake,
   ]);
 
   // 家长手动结束本局：孩子下到「无棋可下/胜负已分」但没触发自动结算（限时没到点）时，
@@ -720,10 +945,11 @@ export const FullGameSparringView: React.FC<FullGameSparringViewProps> = ({
     }
   };
 
-  // Undo (Take back 2 moves: player + AI) - 每局最多 3 次，每次只能悔 1 次
+  // Undo (Take back 2 moves: player + AI) - 每局最多 3 次，每次只能悔 1 次（完整保留让子棋初始黑星位）
+  const minUndoMoves = handicapCount > 0 && playerColor === 'black' ? 3 : 2;
   const handleUndo = () => {
     if (
-      boardState.moveHistory.length < 2 ||
+      boardState.moveHistory.length < minUndoMoves ||
       isAiThinking ||
       isReviewMode ||
       undosRemaining <= 0 ||
@@ -732,12 +958,17 @@ export const FullGameSparringView: React.FC<FullGameSparringViewProps> = ({
       return;
     }
 
-    let reverted = GoCore.createEmptyBoard(boardSize);
+    clearSmartBrake();
+    let reverted =
+      handicapCount > 0
+        ? GoCore.createHandicapBoard(boardSize, handicapCount)
+        : GoCore.createEmptyBoard(boardSize);
     const moves = boardState.moveHistory.slice(0, -2);
     for (const m of moves) {
       reverted = GoCore.playMove(reverted, { x: m.x, y: m.y }, m.color).nextState;
     }
     setBoardState(reverted);
+    setDangerAlert(dangerRadarEnabled ? scanPlayerAtariDanger(reverted, playerColor) : null);
 
     const nextRemaining = undosRemaining - 1;
     setUndosRemaining(nextRemaining);
@@ -751,12 +982,22 @@ export const FullGameSparringView: React.FC<FullGameSparringViewProps> = ({
     setStatusMessage(`已悔棋回上一个回合 (本局还剩 ${nextRemaining} 次悔棋机会)`);
   };
 
-  // Calculate live territory & energy bar
+  // 结算弹窗点击「再来一局」时，如果闯关模式下已晋级或护航退阶，自动按最新关卡参数开新局
+  const handlePlayAgainFromSettlement = useCallback(() => {
+    if (!ladderState.parentFreeSelect) {
+      const st = getStageByIndex(ladderState.stageIndex);
+      startNewGame(st.boardSize, 'black', st.aiLevel, st.handicap);
+    } else {
+      startNewGame(boardSize, playerColor, aiLevel, handicapCount);
+    }
+  }, [ladderState.parentFreeSelect, ladderState.stageIndex, boardSize, playerColor, aiLevel, handicapCount, startNewGame]);
+
+  // Calculate live territory & energy bar (让子棋自动贴 0.5 目)
   const myCaptures = playerColor === 'black' ? boardState.captures.black : boardState.captures.white;
   const oppCaptures = playerColor === 'black' ? boardState.captures.white : boardState.captures.black;
 
   const territory = GoCore.estimateTerritory(boardState);
-  const komi = boardSize === 19 ? 7.5 : boardSize === 13 ? 5.5 : 3.5;
+  const komi = getEffectiveKomi(boardSize, handicapCount);
   const blackScore = territory.black;
   const whiteScore = territory.white + komi;
   const totalScore = blackScore + whiteScore || 1;
@@ -913,12 +1154,26 @@ export const FullGameSparringView: React.FC<FullGameSparringViewProps> = ({
             </div>
           )}
 
-          {/* 🦅 鹰眼危险雷达警报 (全屏模式：仅在被叫吃/剩 1 口气时闪烁，0 延迟不卡手) */}
-          {dangerRadarEnabled && dangerAlert && !isReviewMode && !boardState.isGameOver && (
-            <div className="absolute top-2 left-1/2 -translate-x-1/2 z-30 flex items-center gap-1.5 bg-red-600/95 text-white px-3.5 py-1 rounded-full shadow-lg border-2 border-yellow-300 text-xs font-black pointer-events-none animate-pulse">
-              <span>🦅 危险雷达：你有 {dangerAlert.stoneCount} 颗棋子只剩 1 口气啦，用鹰眼找一找！</span>
+          {/* 🦅 智能点刹 / 危险红圈雷达 / 防自填空提示 (全屏模式) */}
+          {brakeNotice && !isReviewMode && !boardState.isGameOver ? (
+            <div
+              className={`absolute top-2 left-1/2 -translate-x-1/2 z-30 flex items-center gap-1.5 px-4 py-1.5 rounded-full shadow-xl border-2 text-xs font-black pointer-events-none animate-pulse ${
+                brakeNotice.reason === 'atari'
+                  ? 'bg-red-600/95 text-white border-yellow-300'
+                  : 'bg-amber-500/95 text-white border-yellow-200'
+              }`}
+            >
+              <span>{brakeNotice.message}</span>
             </div>
-          )}
+          ) : dangerRadarEnabled && dangerAlert && !isReviewMode && !boardState.isGameOver ? (
+            <div className="absolute top-2 left-1/2 -translate-x-1/2 z-30 flex items-center gap-1.5 bg-red-600/95 text-white px-3.5 py-1 rounded-full shadow-lg border-2 border-yellow-300 text-xs font-black pointer-events-none animate-pulse">
+              <span>🦅 危险红圈：你有 {dangerAlert.stoneCount} 颗棋子只剩 1 口气啦，快救它！</span>
+            </div>
+          ) : selfFillBanner && !isReviewMode && !boardState.isGameOver ? (
+            <div className="absolute top-2 left-1/2 -translate-x-1/2 z-30 flex items-center gap-1.5 bg-amber-600/95 text-white px-3.5 py-1 rounded-full shadow-lg border-2 border-yellow-200 text-xs font-black pointer-events-none">
+              <span>💡 {selfFillBanner}</span>
+            </div>
+          ) : null}
 
           <GoBoard
             state={isReviewMode ? reviewState : boardState}
@@ -931,10 +1186,11 @@ export const FullGameSparringView: React.FC<FullGameSparringViewProps> = ({
                 updateAiDialogue('这里落子没有气，属于自杀禁着点，不能下在这里哦！');
               }
             }}
-            disabled={isReviewMode || boardState.turn !== playerColor || isAiThinking || boardState.isGameOver}
+            disabled={isReviewMode || boardState.turn !== playerColor || isAiThinking || boardState.isGameOver || Boolean(brakeNotice)}
             showCoordinates={showCoordinates}
             showLibertiesHelper={showLiberties && !isReviewMode}
             showTerritoryHeatmap={showTerritoryHeatmap && !isReviewMode}
+            dangerPoints={dangerRadarEnabled && dangerAlert && !isReviewMode ? dangerAlert.points : []}
             isImmersiveFullscreen={true}
           />
         </div>
@@ -949,7 +1205,7 @@ export const FullGameSparringView: React.FC<FullGameSparringViewProps> = ({
                 <span>19路公开赛点目标准</span>
               </span>
               <p className="text-[9.5px] font-bold text-amber-800 mt-0.5">
-                黑贴 3又3/4子 (7.5目)
+                {handicapCount > 0 ? `让 ${handicapCount} 子 · 黑贴 0.5 目` : '黑贴 3又3/4子 (7.5目)'}
               </p>
             </div>
 
@@ -989,7 +1245,7 @@ export const FullGameSparringView: React.FC<FullGameSparringViewProps> = ({
             <button
               onClick={handleUndo}
               disabled={
-                boardState.moveHistory.length < 2 ||
+                boardState.moveHistory.length < minUndoMoves ||
                 isAiThinking ||
                 isReviewMode ||
                 undosRemaining <= 0 ||
@@ -1109,7 +1365,7 @@ export const FullGameSparringView: React.FC<FullGameSparringViewProps> = ({
         <SparringSettlementModal
           isOpen={isSettlementOpen}
           data={settlementData}
-          onPlayAgain={() => startNewGame(boardSize, playerColor, aiLevel, handicapCount)}
+          onPlayAgain={handlePlayAgainFromSettlement}
           onCloseReview={() => {
             setIsSettlementOpen(false);
             setIsReviewMode(true);
@@ -1243,12 +1499,26 @@ export const FullGameSparringView: React.FC<FullGameSparringViewProps> = ({
           </button>
         )}
 
-        {/* 🦅 鹰眼危险雷达警报 (窗口模式：仅在被叫吃/剩 1 口气时闪烁，0 延迟不卡手) */}
-        {dangerRadarEnabled && dangerAlert && !isReviewMode && !boardState.isGameOver && (
-          <div className="absolute top-2 left-1/2 -translate-x-1/2 z-30 flex items-center gap-1.5 bg-red-600/95 text-white px-3.5 py-1 rounded-full shadow-lg border-2 border-yellow-300 text-xs font-black pointer-events-none animate-pulse">
-            <span>🦅 危险雷达：你有 {dangerAlert.stoneCount} 颗棋子只剩 1 口气啦，用鹰眼找一找！</span>
+        {/* 🦅 智能点刹 / 危险红圈雷达 / 防自填空提示 (窗口模式) */}
+        {brakeNotice && !isReviewMode && !boardState.isGameOver ? (
+          <div
+            className={`absolute top-2 left-1/2 -translate-x-1/2 z-30 flex items-center gap-1.5 px-4 py-1.5 rounded-full shadow-xl border-2 text-xs font-black pointer-events-none animate-pulse ${
+              brakeNotice.reason === 'atari'
+                ? 'bg-red-600/95 text-white border-yellow-300'
+                : 'bg-amber-500/95 text-white border-yellow-200'
+            }`}
+          >
+            <span>{brakeNotice.message}</span>
           </div>
-        )}
+        ) : dangerRadarEnabled && dangerAlert && !isReviewMode && !boardState.isGameOver ? (
+          <div className="absolute top-2 left-1/2 -translate-x-1/2 z-30 flex items-center gap-1.5 bg-red-600/95 text-white px-3.5 py-1 rounded-full shadow-lg border-2 border-yellow-300 text-xs font-black pointer-events-none animate-pulse">
+            <span>🦅 危险红圈：你有 {dangerAlert.stoneCount} 颗棋子只剩 1 口气啦，快救它！</span>
+          </div>
+        ) : selfFillBanner && !isReviewMode && !boardState.isGameOver ? (
+          <div className="absolute top-2 left-1/2 -translate-x-1/2 z-30 flex items-center gap-1.5 bg-amber-600/95 text-white px-3.5 py-1 rounded-full shadow-lg border-2 border-yellow-200 text-xs font-black pointer-events-none">
+            <span>💡 {selfFillBanner}</span>
+          </div>
+        ) : null}
 
         <GoBoard
           state={isReviewMode ? reviewState : boardState}
@@ -1261,10 +1531,11 @@ export const FullGameSparringView: React.FC<FullGameSparringViewProps> = ({
               updateAiDialogue('这里落子没有气，属于自杀禁着点，不能下在这里哦！');
             }
           }}
-          disabled={isReviewMode || boardState.turn !== playerColor || isAiThinking || boardState.isGameOver}
+          disabled={isReviewMode || boardState.turn !== playerColor || isAiThinking || boardState.isGameOver || Boolean(brakeNotice)}
           showCoordinates={showCoordinates}
           showLibertiesHelper={showLiberties && !isReviewMode}
           showTerritoryHeatmap={showTerritoryHeatmap && !isReviewMode}
+          dangerPoints={dangerRadarEnabled && dangerAlert && !isReviewMode ? dangerAlert.points : []}
         />
       </div>
 
@@ -1313,11 +1584,18 @@ export const FullGameSparringView: React.FC<FullGameSparringViewProps> = ({
           </div>
         )}
 
-        {/* Top: 4 AI Opponents Quick Switcher (18K 起步至 15K) */}
-        <div className="bg-white/95 rounded-2xl p-1.5 sm:p-2 border-2 border-amber-300 shadow-xs flex flex-col gap-1 shrink-0">
+        {/* Top: 闯关天梯锁定卡片（默认锁死防乱点；家长可在左上角版本号后台开放自由选级） */}
+        <div className="bg-white/95 rounded-2xl p-1.5 sm:p-2 border-2 border-amber-300 shadow-xs flex flex-col gap-1.5 shrink-0">
           <div className="flex items-center justify-between px-0.5">
             <span className="text-xs font-black text-amber-950 font-cartoon flex items-center gap-1">
-              <span>🥋 挑选对弈对手</span>
+              {ladderState.parentFreeSelect ? (
+                <span>🥋 自由选级模式（家长已解锁）</span>
+              ) : (
+                <>
+                  <Trophy className="w-3.5 h-3.5 text-amber-600" />
+                  <span>20K 至 15K 闯关天梯</span>
+                </>
+              )}
             </span>
             <div className="flex items-center gap-1.5">
               {isPcConnected ? (
@@ -1341,49 +1619,90 @@ export const FullGameSparringView: React.FC<FullGameSparringViewProps> = ({
                   <span>单机模式</span>
                 </span>
               )}
-              <span className="text-[10px] font-bold text-amber-800 bg-amber-100/90 px-1.5 py-0.5 rounded-full">
-                当前: {activeProfile.name} ({activeProfile.rank.split(' ')[0]})
-              </span>
             </div>
           </div>
 
-          <div className="grid grid-cols-4 gap-1">
-            {SPARRING_PROFILES.map((p) => {
-              const isSelected = p.id === aiLevel;
-              return (
-                <button
-                  key={p.id}
-                  onClick={() => handleSelectLevel(p.id)}
-                  className={`flex flex-col items-center justify-center py-1 px-0.5 rounded-xl font-bold transition-all cursor-pointer active:scale-95 ${
-                    isSelected
-                      ? p.id === 'grandmaster'
-                        ? 'bg-gradient-to-r from-purple-600 via-indigo-600 to-amber-500 text-white shadow-md scale-[1.02] ring-2 ring-yellow-400'
-                        : p.id === 'master'
-                        ? 'bg-gradient-to-r from-teal-600 to-emerald-600 text-white shadow-md scale-[1.02] ring-2 ring-teal-300'
-                        : p.id === 'club'
-                        ? 'bg-gradient-to-r from-orange-600 to-red-600 text-white shadow-md scale-[1.02] ring-2 ring-orange-300'
-                        : 'bg-gradient-to-r from-amber-500 to-orange-500 text-white shadow-md scale-[1.02] ring-2 ring-amber-300'
-                      : p.id === 'grandmaster'
-                      ? 'bg-gradient-to-r from-purple-100 to-indigo-100 hover:from-purple-200 hover:to-indigo-200 text-purple-950 border border-purple-300'
-                      : p.id === 'master'
-                      ? 'bg-gradient-to-r from-teal-50 to-emerald-100 hover:from-teal-100 hover:to-emerald-200 text-teal-950 border border-teal-300'
-                      : p.id === 'club'
-                      ? 'bg-gradient-to-r from-orange-50 to-red-100 hover:from-orange-100 hover:to-red-200 text-orange-950 border border-orange-300'
-                      : 'bg-amber-100/70 hover:bg-amber-200 text-amber-900 border border-amber-300'
-                  }`}
-                  title={`${p.name} (${p.rank})\n${p.description}`}
-                >
-                  <span className="text-base sm:text-lg leading-none">{p.avatar}</span>
-                  <span className="text-[10px] font-cartoon mt-0.5 truncate w-full text-center leading-tight">
-                    {p.name}
+          {!ladderState.parentFreeSelect ? (
+            <div className="bg-gradient-to-br from-amber-50 via-yellow-50 to-orange-50 rounded-xl p-2 border border-amber-300 flex flex-col gap-1.5">
+              <div className="flex items-center justify-between gap-1.5">
+                <div className="flex items-center gap-1.5 min-w-0">
+                  <span className="text-xl leading-none shrink-0">{currentStage.avatar}</span>
+                  <div className="min-w-0">
+                    <div className="text-xs font-black text-amber-950 font-cartoon truncate">
+                      {currentStage.shortLabel}
+                    </div>
+                    <div className="text-[10px] font-bold text-amber-800 truncate">
+                      {currentStage.handicap > 0
+                        ? `黑受让 ${currentStage.handicap} 子 · 贴 0.5 目`
+                        : '13 路分先对决 · 贴 5.5 目'}
+                    </div>
+                  </div>
+                </div>
+                <div className="flex items-center gap-0.5 bg-white/90 px-2 py-1 rounded-lg border border-amber-300 shrink-0">
+                  {Array.from({ length: Math.min(currentStage.winsToAdvance, 3) }).map((_, i) => (
+                    <span
+                      key={i}
+                      className={`text-sm leading-none ${
+                        i < ladderState.stageWins ? 'text-yellow-500' : 'text-gray-300'
+                      }`}
+                    >
+                      ★
+                    </span>
+                  ))}
+                  <span className="text-[10px] font-black text-amber-900 ml-1">
+                    {ladderState.stageWins}/{currentStage.winsToAdvance}
                   </span>
-                  <span className="text-[9px] opacity-90 truncate leading-tight font-normal">
-                    {p.rank.split(' ')[0]}
+                </div>
+              </div>
+
+              <div className="text-[10px] font-bold text-amber-900 leading-snug bg-white/70 px-2 py-1 rounded-lg border border-amber-200/80">
+                {currentStage.goalHint}
+              </div>
+
+              {nextStage && (
+                <div className="flex items-center justify-between text-[10px] font-bold text-amber-700 px-1">
+                  <span className="flex items-center gap-1 truncate">
+                    <Lock className="w-3 h-3 text-amber-500 shrink-0" />
+                    <span className="truncate">下一关锁定：{nextStage.shortLabel}</span>
                   </span>
-                </button>
-              );
-            })}
-          </div>
+                  <span className="text-[9.5px] text-emerald-700 bg-emerald-50 px-1.5 py-0.5 rounded border border-emerald-200 shrink-0">
+                    赢满 {currentStage.winsToAdvance} 盘解锁
+                  </span>
+                </div>
+              )}
+            </div>
+          ) : (
+            <div className="grid grid-cols-5 gap-1">
+              {SPARRING_PROFILES.map((p) => {
+                const isSelected = p.id === aiLevel;
+                return (
+                  <button
+                    key={p.id}
+                    onClick={() => handleSelectLevel(p.id)}
+                    className={`flex flex-col items-center justify-center py-1 px-0.5 rounded-xl font-bold transition-all cursor-pointer active:scale-95 ${
+                      isSelected
+                        ? p.id === 'grandmaster'
+                          ? 'bg-gradient-to-r from-purple-600 via-indigo-600 to-amber-500 text-white shadow-md scale-[1.02] ring-2 ring-yellow-400'
+                          : p.id === 'master'
+                          ? 'bg-gradient-to-r from-teal-600 to-emerald-600 text-white shadow-md scale-[1.02] ring-2 ring-teal-300'
+                          : p.id === 'club'
+                          ? 'bg-gradient-to-r from-orange-600 to-red-600 text-white shadow-md scale-[1.02] ring-2 ring-orange-300'
+                          : p.id === '23k'
+                          ? 'bg-gradient-to-r from-emerald-500 to-green-500 text-white shadow-md scale-[1.02] ring-2 ring-emerald-300'
+                          : 'bg-gradient-to-r from-amber-500 to-orange-500 text-white shadow-md scale-[1.02] ring-2 ring-amber-300'
+                        : 'bg-amber-100/70 hover:bg-amber-200 text-amber-900 border border-amber-300'
+                    }`}
+                    title={`${p.name} (${p.rank})\n${p.description}`}
+                  >
+                    <span className="text-base leading-none">{p.avatar}</span>
+                    <span className="text-[9px] font-cartoon mt-0.5 truncate w-full text-center leading-tight">
+                      {p.rank.split(' ')[0]}
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
+          )}
 
           {/* 极简二选一棋风切换：同龄小朋友（拟真好战） vs 冷静对标（101标准） */}
           <div className="grid grid-cols-2 gap-1 pt-0.5 border-t border-amber-200/70">
@@ -1520,9 +1839,15 @@ export const FullGameSparringView: React.FC<FullGameSparringViewProps> = ({
             <div className="flex items-center gap-1.5">
               <CheckCircle2 className="w-4 h-4 text-emerald-100 shrink-0" />
               <div className="flex flex-col">
-                <span className="font-cartoon font-black text-xs tracking-wide">101 围棋公开赛标准赛制</span>
+                <span className="font-cartoon font-black text-xs tracking-wide">
+                  {handicapCount > 0 ? `让 ${handicapCount} 子围地闯关赛制` : '101 围棋公开赛标准赛制'}
+                </span>
                 <span className="text-[9px] text-emerald-100 font-medium leading-none">
-                  {boardSize === 19 ? '19路十九道 · 黑贴 3又3/4子 (7.5目)' : '13路十三道 · 黑贴 2又3/4子 (5.5目)'}
+                  {handicapCount > 0
+                    ? `${boardSize}路 · 让 ${handicapCount} 子 · 黑贴 0.5 目`
+                    : boardSize === 19
+                    ? '19路十九道 · 黑贴 3又3/4子 (7.5目)'
+                    : '13路十三道 · 黑贴 2又3/4子 (5.5目)'}
                 </span>
               </div>
             </div>
@@ -1531,76 +1856,80 @@ export const FullGameSparringView: React.FC<FullGameSparringViewProps> = ({
             </span>
           </div>
 
-          {/* Board Size & Stone Color */}
-          <div className="grid grid-cols-2 gap-1 text-[11px]">
-            {/* Size */}
-            <div className="flex items-center gap-1 bg-amber-50 px-1.5 py-0.5 rounded-lg border border-amber-200 justify-between">
-              <span className="text-[10px] font-bold text-amber-900">路数:</span>
-              <div className="flex gap-1">
-                {([13, 19] as BoardSize[]).map((sz) => (
-                  <button
-                    key={sz}
-                    onClick={() => startNewGame(sz, playerColor, aiLevel, handicapCount)}
-                    className={`px-1.5 py-0.5 rounded-md font-black text-[10px] transition ${
-                      boardSize === sz
-                        ? 'bg-amber-600 text-white shadow-xs'
-                        : 'bg-white hover:bg-amber-100 text-amber-900 border border-amber-200'
-                    }`}
-                  >
-                    {sz}×{sz}
-                  </button>
-                ))}
-              </div>
-            </div>
+          {/* 路数 / 执子 / 让子设置仅在家长后台解锁自由模式时显示，防止孩子误点 */}
+          {ladderState.parentFreeSelect && (
+            <>
+              <div className="grid grid-cols-2 gap-1 text-[11px]">
+                {/* Size */}
+                <div className="flex items-center gap-1 bg-amber-50 px-1.5 py-0.5 rounded-lg border border-amber-200 justify-between">
+                  <span className="text-[10px] font-bold text-amber-900">路数:</span>
+                  <div className="flex gap-1">
+                    {([13, 19] as BoardSize[]).map((sz) => (
+                      <button
+                        key={sz}
+                        onClick={() => startNewGame(sz, playerColor, aiLevel, handicapCount)}
+                        className={`px-1.5 py-0.5 rounded-md font-black text-[10px] transition ${
+                          boardSize === sz
+                            ? 'bg-amber-600 text-white shadow-xs'
+                            : 'bg-white hover:bg-amber-100 text-amber-900 border border-amber-200'
+                        }`}
+                      >
+                        {sz}×{sz}
+                      </button>
+                    ))}
+                  </div>
+                </div>
 
-            {/* Color */}
-            <div className="flex items-center gap-1 bg-amber-50 px-1.5 py-0.5 rounded-lg border border-amber-200 justify-between">
-              <span className="text-[10px] font-bold text-amber-900">执子:</span>
-              <div className="flex gap-1">
-                <button
-                  onClick={() => startNewGame(boardSize, 'black', aiLevel, handicapCount)}
-                  className={`px-1.5 py-0.5 rounded-md font-black text-[10px] transition ${
-                    playerColor === 'black'
-                      ? 'bg-black text-white shadow-xs'
-                      : 'bg-white text-gray-800 border border-gray-300'
-                  }`}
-                >
-                  ⚫黑
-                </button>
-                <button
-                  onClick={() => startNewGame(boardSize, 'white', aiLevel, handicapCount)}
-                  className={`px-1.5 py-0.5 rounded-md font-black text-[10px] transition ${
-                    playerColor === 'white'
-                      ? 'bg-white text-gray-900 border border-amber-500 shadow-xs'
-                      : 'bg-gray-100 text-gray-700 border border-gray-300'
-                  }`}
-                >
-                  ⚪白
-                </button>
+                {/* Color */}
+                <div className="flex items-center gap-1 bg-amber-50 px-1.5 py-0.5 rounded-lg border border-amber-200 justify-between">
+                  <span className="text-[10px] font-bold text-amber-900">执子:</span>
+                  <div className="flex gap-1">
+                    <button
+                      onClick={() => startNewGame(boardSize, 'black', aiLevel, handicapCount)}
+                      className={`px-1.5 py-0.5 rounded-md font-black text-[10px] transition ${
+                        playerColor === 'black'
+                          ? 'bg-black text-white shadow-xs'
+                          : 'bg-white text-gray-800 border border-gray-300'
+                      }`}
+                    >
+                      ⚫黑
+                    </button>
+                    <button
+                      onClick={() => startNewGame(boardSize, 'white', aiLevel, handicapCount)}
+                      className={`px-1.5 py-0.5 rounded-md font-black text-[10px] transition ${
+                        playerColor === 'white'
+                          ? 'bg-white text-gray-900 border border-amber-500 shadow-xs'
+                          : 'bg-gray-100 text-gray-700 border border-gray-300'
+                      }`}
+                    >
+                      ⚪白
+                    </button>
+                  </div>
+                </div>
               </div>
-            </div>
-          </div>
 
-          {/* Handicap Setting (让子) */}
-          <div className="flex items-center gap-1 bg-amber-50 px-1.5 py-0.5 rounded-lg border border-amber-200 justify-between text-[11px]">
-            <span className="text-[10px] font-bold text-amber-900">让子:</span>
-            <div className="flex gap-1">
-              {[0, 2, 3, 4].concat(boardSize === 19 ? [9] : []).map((h) => (
-                <button
-                  key={h}
-                  onClick={() => startNewGame(boardSize, playerColor, aiLevel, h)}
-                  className={`px-1.5 py-0.5 rounded-md font-black text-[10px] transition ${
-                    handicapCount === h
-                      ? 'bg-amber-600 text-white shadow-xs'
-                      : 'bg-white hover:bg-amber-100 text-amber-900 border border-amber-200'
-                  }`}
-                  title={h === 0 ? '分先（不让子）' : `让 ${h} 子对弈`}
-                >
-                  {h === 0 ? '分先' : `${h}子`}
-                </button>
-              ))}
-            </div>
-          </div>
+              {/* Handicap Setting (让子) */}
+              <div className="flex items-center gap-1 bg-amber-50 px-1.5 py-0.5 rounded-lg border border-amber-200 justify-between text-[11px]">
+                <span className="text-[10px] font-bold text-amber-900">让子:</span>
+                <div className="flex gap-1">
+                  {[0, 2, 3, 4].concat(boardSize === 19 ? [9] : []).map((h) => (
+                    <button
+                      key={h}
+                      onClick={() => startNewGame(boardSize, playerColor, aiLevel, h)}
+                      className={`px-1.5 py-0.5 rounded-md font-black text-[10px] transition ${
+                        handicapCount === h
+                          ? 'bg-amber-600 text-white shadow-xs'
+                          : 'bg-white hover:bg-amber-100 text-amber-900 border border-amber-200'
+                      }`}
+                      title={h === 0 ? '分先（不让子）' : `让 ${h} 子对弈`}
+                    >
+                      {h === 0 ? '分先' : `${h}子`}
+                    </button>
+                  ))}
+                </div>
+              </div>
+            </>
+          )}
 
           {/* Timer Switch */}
           <div className="flex items-center justify-between bg-amber-50 px-1.5 py-0.5 rounded-lg border border-amber-200 text-[11px]">
@@ -1668,7 +1997,7 @@ export const FullGameSparringView: React.FC<FullGameSparringViewProps> = ({
           <button
             onClick={handleUndo}
             disabled={
-              boardState.moveHistory.length < 2 ||
+              boardState.moveHistory.length < minUndoMoves ||
               isAiThinking ||
               isReviewMode ||
               undosRemaining <= 0 ||
@@ -1749,7 +2078,7 @@ export const FullGameSparringView: React.FC<FullGameSparringViewProps> = ({
       <SparringSettlementModal
         isOpen={isSettlementOpen}
         data={settlementData}
-        onPlayAgain={() => startNewGame()}
+        onPlayAgain={handlePlayAgainFromSettlement}
         onCloseReview={() => {
           setIsSettlementOpen(false);
           setIsReviewMode(true);

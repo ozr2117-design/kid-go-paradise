@@ -614,15 +614,350 @@ export const SUPPLEMENTARY_DAILY_PUZZLES: PuzzleData[] = [
   },
 ];
 
-// Combine focused puzzle sources (basic capture drills retired; 12 semester review multi-step puzzles added)
+// Overly advanced 10K-5K puzzles retired from daily kid rotation (keep exports intact for compatibility)
+const RETIRED_HARD_DAILY_IDS = new Set([
+  'daily-c2',  // 刀五急所
+  'daily-c4',  // 胀死牛
+  'daily-c8',  // 倒脱靴
+  'daily-c11', // 虎口点杀破眼
+]);
+
+// 专为 20K 至 16K 寒假冲级设计的「金角银边 · 封口围地 · 不自填自家铁空」专项特训题库（9×9）
+export const TERRITORY_DRILL_PUZZLES: PuzzleData[] = [
+  {
+    id: 'terr-corner-01',
+    title: '金角银边·抢占最后一个大空角',
+    category: 'tactics',
+    difficulty: 'easy',
+    boardSize: 9,
+    initialTurn: 'black',
+    description: '金角银边草肚皮！棋盘四个角已经被占了三个，左下角还空荡荡的！黑棋快去占领左下角星位抢大空！',
+    voicePrompt: '金角银边草肚皮！左下角还空着一大片，快去占领左下角的星位！',
+    hint: '点在左下角星位 (2, 6)，抢先拿下整片左下角地盘！',
+    explanation: '围棋开局最大的价值在四个角！占角只用很少的棋子就能围出很大一片绿地毯，远比在中腹抱团划算。',
+    initialBoard: {
+      black: [{ x: 2, y: 2 }],
+      white: [
+        { x: 6, y: 2 },
+        { x: 6, y: 6 },
+      ],
+    },
+    solutionTree: {
+      move: { x: 2, y: 6 },
+      isCorrect: true,
+      comment: '太棒了！抢占左下角星位，金角稳稳收入囊中！',
+    },
+  },
+  {
+    id: 'terr-corner-02',
+    title: '角部关大门·守住整片绿地毯',
+    category: 'tactics',
+    difficulty: 'easy',
+    boardSize: 9,
+    initialTurn: 'black',
+    description: '左上角的大地盘就差一扇小门没关上！白棋正站在门口准备钻进来偷地盘，黑棋立刻把大门关紧！',
+    voicePrompt: '左上角的大地毯就差一扇门没关严实！快用一颗黑子把门缝关上！',
+    hint: '落子在 (3, 1)，彻底封死左上角门户！',
+    explanation: '围地盘最重要的是把漏风的边界封死！在 (3, 1) 一子关门后，左上角 9 个交叉点瞬间变成 100% 安全的黑空。',
+    initialBoard: {
+      black: [
+        { x: 0, y: 3 },
+        { x: 1, y: 3 },
+        { x: 2, y: 3 },
+        { x: 3, y: 2 },
+        { x: 3, y: 0 },
+      ],
+      white: [
+        { x: 4, y: 1 },
+        { x: 4, y: 2 },
+        { x: 4, y: 3 },
+      ],
+    },
+    solutionTree: {
+      move: { x: 3, y: 1 },
+      isCorrect: true,
+      comment: '完美关门！左上角绿地毯滴水不漏，白棋再也钻不进来！',
+    },
+  },
+  {
+    id: 'terr-nofill-01',
+    title: '不自填铁空·快去封住右上角门缝',
+    category: 'tactics',
+    difficulty: 'easy',
+    boardSize: 9,
+    initialTurn: 'black',
+    description: '仔细看！左上角的角空已经完全封死，千万不要往自己安全空里填子！右上角边线还漏着一条缝，快去挡住白棋！',
+    voicePrompt: '左上角已经是安全的保险箱，别往里面放棋子！快去找右上角漏风的地方挡住白棋！',
+    hint: '不要点左上角里面，去右上角边线 (8, 2) 挡住白棋！',
+    explanation: '往自己已经 100% 围死的空里放子会白白少 1 目地盘！要先去堵住还在漏风的右上角边线。',
+    initialBoard: {
+      black: [
+        { x: 0, y: 2 },
+        { x: 1, y: 2 },
+        { x: 2, y: 2 },
+        { x: 2, y: 1 },
+        { x: 2, y: 0 },
+        { x: 6, y: 0 },
+        { x: 6, y: 1 },
+        { x: 6, y: 2 },
+        { x: 7, y: 2 },
+      ],
+      white: [
+        { x: 7, y: 3 },
+        { x: 8, y: 3 },
+        { x: 5, y: 2 },
+      ],
+    },
+    solutionTree: {
+      move: { x: 8, y: 2 },
+      isCorrect: true,
+      comment: '火眼金睛！不往自家铁空里浪费棋子，一口气把右上角也锁成安全大空！',
+    },
+  },
+  {
+    id: 'terr-nofill-02',
+    title: '不自填铁空·挡住左下角一路偷袭',
+    category: 'tactics',
+    difficulty: 'easy',
+    boardSize: 9,
+    initialTurn: 'black',
+    description: '右上角已经是黑棋的铁板安全空，千万别往里放废子！白棋正沿着左下角边线偷偷往角里钻，快挡住它！',
+    voicePrompt: '右上角已经围死啦，不用再下子！白棋正往左下角钻进来，快在边线上挡住它！',
+    hint: '去左下角底边 (2, 8) 挡住白棋！',
+    explanation: '实战中最怕一边往自家安全空里自填，一边忘了守另一边漏风的角。先挡住 (2, 8)，两个角就全稳了！',
+    initialBoard: {
+      black: [
+        { x: 6, y: 0 },
+        { x: 6, y: 1 },
+        { x: 6, y: 2 },
+        { x: 7, y: 2 },
+        { x: 8, y: 2 },
+        { x: 0, y: 6 },
+        { x: 1, y: 6 },
+        { x: 2, y: 6 },
+        { x: 2, y: 7 },
+      ],
+      white: [
+        { x: 3, y: 7 },
+        { x: 3, y: 8 },
+        { x: 3, y: 6 },
+      ],
+    },
+    solutionTree: {
+      move: { x: 2, y: 8 },
+      isCorrect: true,
+      comment: '挡得真稳！右上角不浪费一手，左下角也被你稳稳守住！',
+    },
+  },
+  {
+    id: 'terr-nofill-03',
+    title: '不自填铁空·二路拦截护上边',
+    category: 'tactics',
+    difficulty: 'easy',
+    boardSize: 9,
+    initialTurn: 'black',
+    description: '左下角已经是黑棋的安全保险箱啦，不用再往里放子！白棋正从右边冲进你上边的大地毯，快在二路线拦住它！',
+    voicePrompt: '左下角已经封死不用管啦！白棋正冲进上边大空，快去二路线把门关上！',
+    hint: '在上方二路线 (5, 1) 挡住白棋！',
+    explanation: '学会看清“哪块空已经稳了、哪块空正在漏风”，是 20K 冲向 15K 最关键的一步！',
+    initialBoard: {
+      black: [
+        { x: 0, y: 6 },
+        { x: 1, y: 6 },
+        { x: 2, y: 6 },
+        { x: 2, y: 7 },
+        { x: 2, y: 8 },
+        { x: 2, y: 0 },
+        { x: 2, y: 1 },
+        { x: 2, y: 2 },
+        { x: 3, y: 2 },
+        { x: 4, y: 2 },
+        { x: 5, y: 2 },
+      ],
+      white: [
+        { x: 6, y: 2 },
+        { x: 6, y: 1 },
+        { x: 6, y: 0 },
+      ],
+    },
+    solutionTree: {
+      move: { x: 5, y: 1 },
+      isCorrect: true,
+      comment: '精准拦截！上边大片绿地毯稳稳保住啦！',
+    },
+  },
+  {
+    id: 'terr-block-01',
+    title: '边角防守·守住右下角大门',
+    category: 'tactics',
+    difficulty: 'easy',
+    boardSize: 9,
+    initialTurn: 'black',
+    description: '白棋想沿着最右边钻进你的右下角偷地盘！黑棋果断在边线上立下挡住，护住整片角部大空！',
+    voicePrompt: '白棋想顺着边线溜进右下角！快在边线上挡住它的去路！',
+    hint: '下在右边线 (8, 6)，把右下角牢牢关住！',
+    explanation: '对手贴着边线爬进来时，及时在边线挡住，就能把整块角空完整保留下来。',
+    initialBoard: {
+      black: [
+        { x: 6, y: 8 },
+        { x: 6, y: 7 },
+        { x: 6, y: 6 },
+        { x: 7, y: 6 },
+      ],
+      white: [
+        { x: 7, y: 5 },
+        { x: 8, y: 5 },
+        { x: 6, y: 5 },
+      ],
+    },
+    solutionTree: {
+      move: { x: 8, y: 6 },
+      isCorrect: true,
+      comment: '关门漂亮！右下角整片绿地毯一分没丢！',
+    },
+  },
+  {
+    id: 'terr-block-02',
+    title: '围边护空·关上左边北大门',
+    category: 'tactics',
+    difficulty: 'easy',
+    boardSize: 9,
+    initialTurn: 'black',
+    description: '左边一大片绿地毯快要围成啦！白棋想从上面绕进来捣乱，黑棋果断关上北大门！',
+    voicePrompt: '左边的大地盘只差北边一个口子！快落一子挡住白棋！',
+    hint: '在 (1, 2) 挡住白棋，封住左边大空！',
+    explanation: '边上的地盘靠上下两扇门守住。先在 (1, 2) 挡住，白棋就无法从上方溜进左边大本营。',
+    initialBoard: {
+      black: [
+        { x: 2, y: 2 },
+        { x: 2, y: 3 },
+        { x: 2, y: 4 },
+        { x: 2, y: 5 },
+        { x: 1, y: 5 },
+        { x: 0, y: 5 },
+      ],
+      white: [
+        { x: 2, y: 1 },
+        { x: 3, y: 1 },
+        { x: 1, y: 1 },
+      ],
+    },
+    solutionTree: {
+      move: { x: 1, y: 2 },
+      isCorrect: true,
+      comment: '守得真严实！左边银边地盘稳稳到手！',
+    },
+  },
+  {
+    id: 'terr-block-03',
+    title: '搭好大屋顶·关紧底边右门洞',
+    category: 'tactics',
+    difficulty: 'easy',
+    boardSize: 9,
+    initialTurn: 'black',
+    description: '底边的大房子屋顶搭好啦，右下方还留着一个小门洞，白棋正准备钻进来！快用一子关上右大门！',
+    voicePrompt: '底边的大房子右下方漏风啦！快把最底下的小门洞关上！',
+    hint: '落子在底边 (6, 8)，把白棋挡在门外！',
+    explanation: '围边时一定记得检查屋脚有没有落到一路线上，差一步没关门就可能让白棋钻进去偷走整片空！',
+    initialBoard: {
+      black: [
+        { x: 2, y: 6 },
+        { x: 3, y: 6 },
+        { x: 4, y: 6 },
+        { x: 5, y: 6 },
+        { x: 6, y: 6 },
+        { x: 2, y: 7 },
+        { x: 2, y: 8 },
+        { x: 6, y: 7 },
+      ],
+      white: [
+        { x: 7, y: 7 },
+        { x: 7, y: 8 },
+        { x: 7, y: 6 },
+      ],
+    },
+    solutionTree: {
+      move: { x: 6, y: 8 },
+      isCorrect: true,
+      comment: '大门一关，整座底边大房子都是你的啦！',
+    },
+  },
+  {
+    id: 'terr-edge-01',
+    title: '守角挡边·锁死左上保险箱',
+    category: 'tactics',
+    difficulty: 'easy',
+    boardSize: 9,
+    initialTurn: 'black',
+    description: '白棋从下面冲上来想偷吃左上角的地毯！黑棋在左边线稳稳挡住，把左上角锁进保险箱！',
+    voicePrompt: '白棋贴着左边冲上来啦！快在边线上稳稳挡住它！',
+    hint: '下在左边线 (0, 2)，把左上角完全封死！',
+    explanation: '别让对手顺着一路线滑进自家角里，在 (0, 2) 挡住后左上角瞬间固若金汤！',
+    initialBoard: {
+      black: [
+        { x: 2, y: 0 },
+        { x: 2, y: 1 },
+        { x: 2, y: 2 },
+        { x: 1, y: 2 },
+      ],
+      white: [
+        { x: 0, y: 3 },
+        { x: 1, y: 3 },
+        { x: 2, y: 3 },
+      ],
+    },
+    solutionTree: {
+      move: { x: 0, y: 2 },
+      isCorrect: true,
+      comment: '稳如泰山！左上角绿地毯纹丝不动！',
+    },
+  },
+  {
+    id: 'terr-edge-02',
+    title: '超级银边·封死最后一个边线口子',
+    category: 'tactics',
+    difficulty: 'easy',
+    boardSize: 9,
+    initialTurn: 'black',
+    description: '整条左边的超级大地盘只差最下方一个边线小口子！白棋正准备从最左下钻进来，快一子封死！',
+    voicePrompt: '整条左边的超级地盘就差最下面一个边线口子啦！快去挡住白棋！',
+    hint: '落子在左边线 (0, 6)，整条左边大空彻底到手！',
+    explanation: '整条边围出来往往有十几目大空，比吃掉一两颗散子值钱得多！',
+    initialBoard: {
+      black: [
+        { x: 0, y: 2 },
+        { x: 1, y: 2 },
+        { x: 2, y: 2 },
+        { x: 2, y: 3 },
+        { x: 2, y: 4 },
+        { x: 2, y: 5 },
+        { x: 2, y: 6 },
+        { x: 1, y: 6 },
+      ],
+      white: [
+        { x: 0, y: 7 },
+        { x: 1, y: 7 },
+        { x: 2, y: 7 },
+      ],
+    },
+    solutionTree: {
+      move: { x: 0, y: 6 },
+      isCorrect: true,
+      comment: '大丰收！整条左边的超级绿地毯全部收入囊中！',
+    },
+  },
+];
+
+// Combine focused puzzle sources (territory drills prioritized; overly hard 5K-10K puzzles retired from daily rotation)
 export const FULL_PUZZLE_BANK: PuzzleData[] = [
+  ...TERRITORY_DRILL_PUZZLES,
   ...SEMESTER_REVIEW_PUZZLES,
   ...FOCUSED_101_PUZZLES,
   ...FOCUSED_STAGE_PUZZLES,
-  ...SUPPLEMENTARY_DAILY_PUZZLES,
+  ...SUPPLEMENTARY_DAILY_PUZZLES.filter((p) => !RETIRED_HARD_DAILY_IDS.has(p.id)),
 ];
 
-export const DAILY_TARGET_COUNT = 8;
+export const DAILY_TARGET_COUNT = 6;
 
 export interface DayThemeInfo {
   dayName: string;
@@ -633,13 +968,13 @@ export interface DayThemeInfo {
 }
 
 export const WEEKLY_THEMES: Record<number, DayThemeInfo> = {
-  0: { dayName: '周日', themeTitle: '实战综合特训·做活与杀气', subtitle: '真假眼、死活与断点综合演练，稳步冲向 15K！', targetCategory: 'mixed', icon: '🐲' },
-  1: { dayName: '周一', themeTitle: '真假眼与两眼做活', subtitle: '练就火眼金睛，分辨真眼假眼，两眼稳稳做活！', targetCategory: 'life-and-death', icon: '👁️' },
-  2: { dayName: '周二', themeTitle: '常用手筋与真假断点', subtitle: '倒扑、接不归、看清真假断点，以小博大！', targetCategory: 'tactics', icon: '⚡' },
-  3: { dayName: '周三', themeTitle: '边角经典死活·直三弯三丁四', subtitle: '金角银边，一眼看穿死活急所要点！', targetCategory: 'life-and-death', icon: '🏰' },
-  4: { dayName: '周四', themeTitle: '对杀法则·比气与先紧外气', subtitle: '双方包围比气多，不入公气先收外气！', targetCategory: 'liberties', icon: '⚔️' },
-  5: { dayName: '周五', themeTitle: '分断与连接·扎实筑墙', subtitle: '切断对手薄弱断点，守护自家大龙连接！', targetCategory: 'tactics', icon: '🧱' },
-  6: { dayName: '周六', themeTitle: '周末死活与对杀综合关', subtitle: '每日 8 题精准热身，再战一盘 AI 全盘！', targetCategory: 'mixed', icon: '🎯' },
+  0: { dayName: '周日', themeTitle: '寒假围地特训·金角银边与封口', subtitle: '每日 6 题精准热身：占角、围边、不自填自家铁空！', targetCategory: 'mixed', icon: '🏰' },
+  1: { dayName: '周一', themeTitle: '金角银边·抢占大空与守角', subtitle: '先占角、再围边，把大片绿地毯圈进自己保险箱！', targetCategory: 'territory', icon: '🗺️' },
+  2: { dayName: '周二', themeTitle: '不自填铁空·真假断点实战', subtitle: '自家安全空绝不放废子，把力气用在外面抢大地盘！', targetCategory: 'tactics', icon: '⚡' },
+  3: { dayName: '周三', themeTitle: '边角封口·挡住白棋钻空', subtitle: '看见边线漏风立刻关大门，守住整片角边大空！', targetCategory: 'territory', icon: '🛡️' },
+  4: { dayName: '周四', themeTitle: '围地与做活·稳稳两只真眼', subtitle: '既会围大地盘，又会看气救子，稳步冲向 15K！', targetCategory: 'life-and-death', icon: '👁️' },
+  5: { dayName: '周五', themeTitle: '分断与护地·扎实筑墙', subtitle: '看清真假断点与边线大门，守得住也吃得到！', targetCategory: 'tactics', icon: '🧱' },
+  6: { dayName: '周六', themeTitle: '周末围地综合特训（6 题）', subtitle: '6 题精准热身 + 1 盘闯关全盘实战，高效又轻松！', targetCategory: 'mixed', icon: '🎯' },
 };
 
 export interface DailyCategorySummaryItem {
@@ -656,6 +991,12 @@ export interface DailyPracticeSummary {
 }
 
 export function getPuzzleCategoryLabel(puzzle: PuzzleData): string {
+  if (puzzle.id.startsWith('terr-nofill-')) {
+    return '不自填铁空·护地';
+  }
+  if (puzzle.id.startsWith('terr-')) {
+    return '金角银边·围地封口';
+  }
   if (puzzle.id.startsWith('sem-rev-')) {
     return '学期复习·连环手筋';
   }
@@ -727,7 +1068,7 @@ interface MistakeQueueEntry {
 
 const DAILY_PIPELINE_KEY = 'weiqi_daily_pipeline_v1';
 const MISTAKE_QUEUE_KEY = 'weiqi_mistake_queue_v1';
-const MAX_REVENGE_PER_DAY = 3;
+const MAX_REVENGE_PER_DAY = 2;
 
 export function getTodayDateStr(): string {
   const d = new Date();
@@ -933,7 +1274,22 @@ function selectDailyPuzzles(
     (date.getTime() - new Date(date.getFullYear(), 0, 0).getTime()) / (1000 * 60 * 60 * 24)
   );
 
-  // Split into 4 balanced buckets so every day includes 2-3 semester review multi-step puzzles + eyes/life-and-death + liberties + teacher cuts
+  // 每日 6 题精准配比：
+  // - 2 题金角银边 / 边角封口围地专项
+  // - 2 题不自填自家铁空 / 边线挡住专项
+  // - 2 题学期复习连环手筋 / 真假断点（并优先混入最多 2 道昨日错题复仇）
+  const territoryCornersAndBlocks = TERRITORY_DRILL_PUZZLES.filter((p) => !p.id.startsWith('terr-nofill-'));
+  const territoryNoFill = TERRITORY_DRILL_PUZZLES.filter((p) => p.id.startsWith('terr-nofill-'));
+
+  const rotCornerBlock = rotateArray(
+    territoryCornersAndBlocks,
+    (dayOfYear * 2) % Math.max(1, territoryCornersAndBlocks.length)
+  );
+  const rotNoFill = rotateArray(
+    territoryNoFill,
+    dayOfYear % Math.max(1, territoryNoFill.length)
+  );
+
   const semesterMistakes = SEMESTER_REVIEW_PUZZLES.filter((p) =>
     p.id === 'sem-rev-01' || p.id === 'sem-rev-07' || p.id === 'sem-rev-11'
   );
@@ -945,37 +1301,29 @@ function selectDailyPuzzles(
     ...rotateArray(semesterOthers, (dayOfYear * 2) % Math.max(1, semesterOthers.length)),
   ];
 
-  const lifeAndDeath = FULL_PUZZLE_BANK.filter((p) => p.category === 'life-and-death');
-  const liberties = FULL_PUZZLE_BANK.filter((p) => p.category === 'liberties');
   const teacherAndTactics = FULL_PUZZLE_BANK.filter(
-    (p) => !p.id.startsWith('sem-rev-') && p.category !== 'life-and-death' && p.category !== 'liberties'
+    (p) => !p.id.startsWith('terr-') && !p.id.startsWith('sem-rev-')
   );
-
-  const rotLD = rotateArray(lifeAndDeath, (dayOfYear * 2) % Math.max(1, lifeAndDeath.length));
-  const rotLib = rotateArray(liberties, dayOfYear % Math.max(1, liberties.length));
   const rotTac = rotateArray(teacherAndTactics, (dayOfYear * 3) % Math.max(1, teacherAndTactics.length));
 
-  // Interleave according to today's theme so every 8-puzzle day gets 3 semester-review multi-step puzzles + balanced life-and-death / liberties / cuts
+  // Build ordered pool: [金角封口, 不自填空, 边角防守, 不自填空/封口, 学期真题, 实战断点/做活, ...]
   const pool: PuzzleData[] = [];
-  const maxLen = Math.max(semesterOrdered.length, rotLD.length, rotLib.length, rotTac.length);
-  for (let i = 0; i < maxLen; i++) {
+  if (rotCornerBlock[0]) pool.push(rotCornerBlock[0]);
+  if (rotNoFill[0]) pool.push(rotNoFill[0]);
+  if (rotCornerBlock[1]) pool.push(rotCornerBlock[1]);
+  if (rotNoFill[1]) pool.push(rotNoFill[1]);
+  if (semesterOrdered[0]) pool.push(semesterOrdered[0]);
+  if (rotTac[0]) pool.push(rotTac[0]);
+
+  const maxLen = Math.max(rotCornerBlock.length, rotNoFill.length, semesterOrdered.length, rotTac.length);
+  for (let i = 1; i < maxLen; i++) {
+    if (rotCornerBlock[i + 1]) pool.push(rotCornerBlock[i + 1]);
+    if (rotNoFill[i + 1]) pool.push(rotNoFill[i + 1]);
     if (semesterOrdered[i]) pool.push(semesterOrdered[i]);
-    if (theme.targetCategory === 'liberties') {
-      if (rotLib[i]) pool.push(rotLib[i]);
-      if (rotLD[i]) pool.push(rotLD[i]);
-      if (rotTac[i]) pool.push(rotTac[i]);
-    } else if (theme.targetCategory === 'tactics') {
-      if (rotTac[i]) pool.push(rotTac[i]);
-      if (rotLD[i]) pool.push(rotLD[i]);
-      if (rotLib[i]) pool.push(rotLib[i]);
-    } else {
-      if (rotLD[i]) pool.push(rotLD[i]);
-      if (rotTac[i]) pool.push(rotTac[i]);
-      if (rotLib[i]) pool.push(rotLib[i]);
-    }
+    if (rotTac[i]) pool.push(rotTac[i]);
   }
 
-  // Mix up to 3 cross-day revenge puzzles from previous days' mistakes
+  // Mix up to 2 cross-day revenge puzzles from previous days' mistakes
   const revengePuzzles: PuzzleData[] = [];
   const revengeIds: string[] = [];
   const seenIds = new Set<string>();
@@ -1002,13 +1350,12 @@ function selectDailyPuzzles(
     }
   }
 
-  // Interleave revenge puzzles among fresh puzzles (so they feel naturally mixed in)
+  // Interleave revenge puzzles at slots 4 and 5 (preserving slots 0-3 for territory/anti-self-fill drills)
   const selected: PuzzleData[] = [];
   let rIdx = 0;
   let fIdx = 0;
   for (let slot = 0; slot < count; slot++) {
-    // Place revenge puzzles at slots 1, 4, 6 (0-indexed) when available
-    const shouldPlaceRevenge = (slot === 1 || slot === 4 || slot === 6) && rIdx < revengePuzzles.length;
+    const shouldPlaceRevenge = (slot === 4 || slot === 5) && rIdx < revengePuzzles.length;
     if (shouldPlaceRevenge) {
       selected.push(revengePuzzles[rIdx++]);
     } else if (fIdx < freshPuzzles.length) {

@@ -1,7 +1,15 @@
 import React, { useState, useEffect } from 'react';
 import { GameMode } from '../types/go';
-import { Volume2, VolumeX, Sparkles, Bot, Maximize, Minimize, RefreshCw, CheckCircle2 } from 'lucide-react';
+import { Volume2, VolumeX, Sparkles, Bot, Maximize, Minimize, RefreshCw, CheckCircle2, ShieldCheck } from 'lucide-react';
 import { APP_VERSION, APP_VERSION_TITLE } from '../version';
+import {
+  SPARRING_LADDER_STAGES,
+  LADDER_CHANGE_EVENT,
+  loadLadderState,
+  setParentLadderStage,
+  setParentFreeSelectMode,
+  LadderProgressState,
+} from '../engine/sparring-ladder';
 
 interface KidNavbarProps {
   currentMode: GameMode;
@@ -55,8 +63,18 @@ export const KidNavbar: React.FC<KidNavbarProps> = ({
   };
 
   const [versionModalOpen, setVersionModalOpen] = useState<boolean>(false);
+  const [parentPanelOpen, setParentPanelOpen] = useState<boolean>(false);
+  const [ladderState, setLadderState] = useState<LadderProgressState>(() => loadLadderState());
+
+  useEffect(() => {
+    const syncLadder = () => setLadderState(loadLadderState());
+    window.addEventListener(LADDER_CHANGE_EVENT, syncLadder);
+    return () => window.removeEventListener(LADDER_CHANGE_EVENT, syncLadder);
+  }, []);
 
   const handleVersionClick = () => {
+    setLadderState(loadLadderState());
+    setParentPanelOpen(false);
     setVersionModalOpen(true);
     if ('serviceWorker' in navigator) {
       navigator.serviceWorker.getRegistrations().then((registrations) => {
@@ -258,6 +276,64 @@ export const KidNavbar: React.FC<KidNavbarProps> = ({
                 退出应用（关闭后台棋力引擎）
               </button>
             )}
+
+            {/* 家长教练后台：可手调当前闯关级别，或临时开放自由选级 */}
+            <div className="mt-3 pt-2.5 border-t border-amber-300/70 text-left">
+              <button
+                onClick={() => setParentPanelOpen((v) => !v)}
+                className="w-full py-1.5 px-2.5 rounded-xl bg-amber-100/90 hover:bg-amber-200/80 text-amber-950 font-black text-[11px] flex items-center justify-between transition"
+              >
+                <span className="flex items-center gap-1">
+                  <ShieldCheck className="w-3.5 h-3.5 text-amber-700" />
+                  <span>家长教练后台（微调闯关进度）</span>
+                </span>
+                <span>{parentPanelOpen ? '收起 ▲' : '展开 ▼'}</span>
+              </button>
+
+              {parentPanelOpen && (
+                <div className="mt-2 p-2.5 rounded-xl bg-white/90 border border-amber-200 space-y-2">
+                  <div>
+                    <div className="text-[11px] font-black text-amber-900 mb-1">
+                      手动指定当前关卡（实时生效）：
+                    </div>
+                    <select
+                      value={ladderState.stageIndex}
+                      onChange={(e) => {
+                        const next = setParentLadderStage(Number(e.target.value));
+                        setLadderState(next);
+                      }}
+                      className="w-full px-2 py-1.5 rounded-lg border border-amber-300 bg-amber-50 text-amber-950 font-bold text-xs"
+                    >
+                      {SPARRING_LADDER_STAGES.map((st) => (
+                        <option key={st.id} value={st.index}>
+                          {st.title}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+
+                  <div className="flex items-center justify-between gap-2 pt-1 border-t border-amber-100">
+                    <div>
+                      <div className="text-[11px] font-black text-amber-950">主界面自由选级</div>
+                      <div className="text-[10px] text-amber-700">默认关闭，防止孩子乱点高难度</div>
+                    </div>
+                    <button
+                      onClick={() => {
+                        const next = setParentFreeSelectMode(!ladderState.parentFreeSelect);
+                        setLadderState(next);
+                      }}
+                      className={`px-2.5 py-1 rounded-lg font-black text-[11px] transition shrink-0 ${
+                        ladderState.parentFreeSelect
+                          ? 'bg-emerald-600 text-white'
+                          : 'bg-gray-200 text-gray-700'
+                      }`}
+                    >
+                      {ladderState.parentFreeSelect ? '已开放' : '已锁定'}
+                    </button>
+                  </div>
+                </div>
+              )}
+            </div>
           </div>
         </div>
       )}
