@@ -1,6 +1,8 @@
 export class SoundEngine {
   private static ctx: AudioContext | null = null;
   private static isMuted = false;
+  /** Timestamp until which urgent coach voice reminders cannot be cut off by normal AI chatter */
+  private static coachProtectedUntil = 0;
 
   private static getContext(): AudioContext | null {
     if (typeof window === 'undefined') return null;
@@ -18,8 +20,11 @@ export class SoundEngine {
 
   static setMuted(muted: boolean) {
     this.isMuted = muted;
-    if (muted && typeof window !== 'undefined' && 'speechSynthesis' in window) {
-      window.speechSynthesis.cancel();
+    if (muted) {
+      this.coachProtectedUntil = 0;
+      if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
+        window.speechSynthesis.cancel();
+      }
     }
   }
 
@@ -28,26 +33,46 @@ export class SoundEngine {
   }
 
   /**
-   * Speak friendly kid dialogue using native Web Speech API
+   * Speak friendly kid dialogue using native Web Speech API.
+   * Coach alerts (`priority: 'coach'`) take precedence and cannot be cut off mid-sentence
+   * by normal AI move chatter immediately afterwards.
    */
-  static speakText(text: string) {
+  static speakText(text: string, options?: { priority?: 'normal' | 'coach' }) {
     if (this.isMuted) return;
     if (typeof window === 'undefined' || !('speechSynthesis' in window)) return;
+    const priority = options?.priority ?? 'normal';
+    const now = Date.now();
+    if (priority !== 'coach' && now < this.coachProtectedUntil) {
+      return;
+    }
     try {
-      window.speechSynthesis.cancel();
       const clean = text.replace(/[*#_~`“”"']/g, '').trim();
       if (!clean) return;
+      window.speechSynthesis.cancel();
       const utterance = new SpeechSynthesisUtterance(clean);
       utterance.lang = 'zh-CN';
-      utterance.rate = 1.05; // Lively pace for kids
-      utterance.pitch = 1.25; // Warm, friendly higher tone
+      utterance.rate = priority === 'coach' ? 1.0 : 1.05;
+      utterance.pitch = priority === 'coach' ? 1.2 : 1.25;
+      if (priority === 'coach') {
+        const protectMs = Math.min(4500, Math.max(2200, clean.length * 230));
+        this.coachProtectedUntil = now + protectMs;
+      }
       window.speechSynthesis.speak(utterance);
     } catch {
       // Graceful silence if speech not supported or blocked
     }
   }
 
+  /**
+   * High-priority short voice reminder from the kids' Go coach
+   * (e.g., red-ring rescue, slow-down brake, stop building center walls, stop self-filling).
+   */
+  static speakCoachAlert(text: string) {
+    this.speakText(text, { priority: 'coach' });
+  }
+
   static stopSpeech() {
+    this.coachProtectedUntil = 0;
     if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
       window.speechSynthesis.cancel();
     }

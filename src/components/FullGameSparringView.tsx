@@ -27,6 +27,7 @@ import {
   recordLadderGameResult,
   getEffectiveKomi,
   isPureSelfTerritoryFill,
+  detectCenterWallHabit,
   generateCoachDiagnosis,
   shouldSuggestEndgamePass,
 } from '../engine/sparring-ladder';
@@ -171,11 +172,13 @@ export const FullGameSparringView: React.FC<FullGameSparringViewProps> = ({
   const [timerMode, setTimerMode] = useState<'off' | '30s'>('off');
   const [timeLeft, setTimeLeft] = useState<number>(30);
 
-  // 🦅 智能点刹 + 危险红圈雷达（平时 0 延迟；仅连环 3 手秒点停 2 秒深呼吸，或新出现 1 气危急棋块时红圈高亮停 1.5 秒）
+  // 🦅 两段式温柔降速 + 危险红圈雷达（每手白棋落后先轻停 0.8s 看清落点；连环 2 手快于 2s 温柔停 2.5s；新出现 1 气红圈停 1.8s）
   const [dangerRadarEnabled, setDangerRadarEnabled] = useState<boolean>(true);
   const [dangerAlert, setDangerAlert] = useState<{ stoneCount: number; points: Point[] } | null>(null);
   const [brakeNotice, setBrakeNotice] = useState<{ reason: 'fast' | 'atari'; message: string } | null>(null);
+  const [isSettlingTurn, setIsSettlingTurn] = useState<boolean>(false);
   const brakeTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const settleTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const fastStreakRef = useRef<number>(0);
   const pendingFastBrakeRef = useRef<boolean>(false);
   const prevDangerKeyRef = useRef<string>('');
@@ -185,6 +188,12 @@ export const FullGameSparringView: React.FC<FullGameSparringViewProps> = ({
   const selfFillTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const selfFillCountRef = useRef<number>(0);
   const lastSelfFillVoiceMoveRef = useRef<number>(-10);
+
+  // 🏰 防中间砌围墙（靠墙占角）短语音提示（每局最多 2 次，间隔 >= 8 手，绝不啰嗦）
+  const [centerWallBanner, setCenterWallBanner] = useState<string | null>(null);
+  const centerWallTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const centerWallAlertsUsedRef = useRef<number>(0);
+  const lastCenterWallAlertMoveRef = useRef<number>(-10);
 
   // 🏁 终局温柔引导（边界基本围满时提醒孩子点「停一手」数地盘，防自填把赢棋填输）
   const [endgamePassBanner, setEndgamePassBanner] = useState<boolean>(false);
@@ -205,7 +214,24 @@ export const FullGameSparringView: React.FC<FullGameSparringViewProps> = ({
       clearTimeout(brakeTimerRef.current);
       brakeTimerRef.current = null;
     }
+    if (settleTimerRef.current) {
+      clearTimeout(settleTimerRef.current);
+      settleTimerRef.current = null;
+    }
     setBrakeNotice(null);
+    setIsSettlingTurn(false);
+  }, []);
+
+  const triggerSettleBeat = useCallback((durationMs = 800) => {
+    if (settleTimerRef.current) {
+      clearTimeout(settleTimerRef.current);
+    }
+    setIsSettlingTurn(true);
+    settleTimerRef.current = setTimeout(() => {
+      setIsSettlingTurn(false);
+      settleTimerRef.current = null;
+      turnStartAtRef.current = Date.now();
+    }, durationMs);
   }, []);
 
   const triggerSmartBrake = useCallback(
@@ -213,9 +239,14 @@ export const FullGameSparringView: React.FC<FullGameSparringViewProps> = ({
       if (brakeTimerRef.current) {
         clearTimeout(brakeTimerRef.current);
       }
+      if (settleTimerRef.current) {
+        clearTimeout(settleTimerRef.current);
+        settleTimerRef.current = null;
+      }
+      setIsSettlingTurn(false);
       setBrakeNotice({ reason, message });
       if (speak) {
-        SoundEngine.speakText(speak);
+        SoundEngine.speakCoachAlert(speak);
       }
       brakeTimerRef.current = setTimeout(() => {
         setBrakeNotice(null);
@@ -229,7 +260,9 @@ export const FullGameSparringView: React.FC<FullGameSparringViewProps> = ({
   useEffect(() => {
     return () => {
       if (brakeTimerRef.current) clearTimeout(brakeTimerRef.current);
+      if (settleTimerRef.current) clearTimeout(settleTimerRef.current);
       if (selfFillTimerRef.current) clearTimeout(selfFillTimerRef.current);
+      if (centerWallTimerRef.current) clearTimeout(centerWallTimerRef.current);
     };
   }, []);
 
@@ -419,6 +452,9 @@ export const FullGameSparringView: React.FC<FullGameSparringViewProps> = ({
       selfFillCountRef.current = 0;
       lastSelfFillVoiceMoveRef.current = -10;
       setSelfFillBanner(null);
+      centerWallAlertsUsedRef.current = 0;
+      lastCenterWallAlertMoveRef.current = -10;
+      setCenterWallBanner(null);
       setDangerAlert(null);
       setThinkTimesMs([]);
       turnStartAtRef.current = Date.now();
@@ -728,17 +764,27 @@ export const FullGameSparringView: React.FC<FullGameSparringViewProps> = ({
     ]
   );
 
-  // Player Move Handler (平时 0 延迟丝滑落子 + 智能点刹 + 防自填自家空轻提示)
+  // Player Move Handler (两段式温柔降速 + 防自填自家空 + 防中间砌墙短语音提醒)
   const handlePlayerMove = (point: Point) => {
-    if (boardState.isGameOver || boardState.turn !== playerColor || isAiThinking || isReviewMode || brakeNotice) return;
+    if (
+      boardState.isGameOver ||
+      boardState.turn !== playerColor ||
+      isAiThinking ||
+      isReviewMode ||
+      brakeNotice ||
+      isSettlingTurn
+    ) {
+      return;
+    }
 
     // 19 路对弈首手落子时，自动平滑切入全屏大棋盘（纯净视口顶格，无系统黑条）
     if (boardSize === 19 && !isPlayingFullscreen && boardState.moveHistory.length === 0) {
       setIsPlayingFullscreen(true);
     }
 
-    // 落子前检测是否属于“往自己 100% 围死的铁空里自填废子”
+    // 落子前检测是否属于“往自己 100% 围死的铁空里自填废子”以及当前是否处于救险状态
     const fillingOwnSafeTerritory = isPureSelfTerritoryFill(boardState, point, playerColor);
+    const wasInDanger = Boolean(dangerAlert);
 
     const res = GoCore.playMove(boardState, point, playerColor);
     if (res.error) {
@@ -747,13 +793,13 @@ export const FullGameSparringView: React.FC<FullGameSparringViewProps> = ({
       return;
     }
 
-    // 记录本手思考时长（忽略超过 60 秒的离屏挂机），统计连环秒点用于「智能点刹」
+    // 记录本手思考时长（忽略超过 60 秒的离屏挂机），连环 2 手快于 2.0 秒触发温柔减速
     const elapsed = Date.now() - turnStartAtRef.current;
     if (elapsed > 0 && elapsed < 60000) {
       setThinkTimesMs((prev) => [...prev, elapsed]);
-      if (elapsed < 1200) {
+      if (elapsed < 2000) {
         fastStreakRef.current += 1;
-        if (fastStreakRef.current >= 3) {
+        if (fastStreakRef.current >= 2) {
           pendingFastBrakeRef.current = true;
           fastStreakRef.current = 0;
         }
@@ -763,17 +809,35 @@ export const FullGameSparringView: React.FC<FullGameSparringViewProps> = ({
     }
     setDangerAlert(null);
 
-    // 若往自家安全绿地毯里自填废子（且没有提子），给出温和语音与顶部轻提示
+    // 若往自家安全绿地毯里自填废子（且没有提子），给出简短大徽章 + 高优语音提醒
     if (fillingOwnSafeTerritory && res.captured.length === 0) {
       selfFillCountRef.current += 1;
-      const tipText = '这块绿地毯已经是你的安全地盘啦，不用再放棋子，快去外面抢更大的角和边吧！';
-      setSelfFillBanner(tipText);
+      setSelfFillBanner('🚫 这块已经是你的地盘啦');
       if (selfFillTimerRef.current) clearTimeout(selfFillTimerRef.current);
-      selfFillTimerRef.current = setTimeout(() => setSelfFillBanner(null), 4200);
+      selfFillTimerRef.current = setTimeout(() => setSelfFillBanner(null), 3800);
       if (res.nextState.moveHistory.length - lastSelfFillVoiceMoveRef.current >= 3) {
         lastSelfFillVoiceMoveRef.current = res.nextState.moveHistory.length;
-        SoundEngine.speakText(tipText);
+        SoundEngine.speakCoachAlert('这已经是你的地盘啦，去外面占大角！');
       }
+    } else if (
+      centerWallAlertsUsedRef.current < 2 &&
+      res.nextState.moveHistory.length - lastCenterWallAlertMoveRef.current >= 8 &&
+      detectCenterWallHabit(res.nextState, playerColor, {
+        capturedCount: res.captured.length,
+        wasRescuingAtari: wasInDanger,
+      })
+    ) {
+      // 🏰 抓现行：前 40 手在正中间连续砌围墙，不往角边靠时给一次温柔短语音提醒（整局最多 2 次）
+      centerWallAlertsUsedRef.current += 1;
+      lastCenterWallAlertMoveRef.current = res.nextState.moveHistory.length;
+      setCenterWallBanner('🏰 别在中间砌墙 · 去占大角！');
+      if (centerWallTimerRef.current) clearTimeout(centerWallTimerRef.current);
+      centerWallTimerRef.current = setTimeout(() => setCenterWallBanner(null), 4000);
+      const voiceLine =
+        centerWallAlertsUsedRef.current === 1
+          ? '别在中间砌墙啦，靠着墙壁占大角，地盘更大哦！'
+          : '四个角和边边才是金矿，快去靠墙围地吧！';
+      SoundEngine.speakCoachAlert(voiceLine);
     }
 
     setBoardState(res.nextState);
@@ -906,11 +970,11 @@ export const FullGameSparringView: React.FC<FullGameSparringViewProps> = ({
                 setEndgamePassBanner(true);
                 if (!endgamePassSpokenRef.current) {
                   endgamePassSpokenRef.current = true;
-                  SoundEngine.speakText('双方地盘都围好啦，点击停一手就可以数地盘看胜负哦！');
+                  SoundEngine.speakCoachAlert('地盘都围好啦，点绿色按钮看谁赢吧！');
                 }
               }
 
-              // AI 落子完成，开始记录思考时长 + 智能点刹（新出现 1 气危险块 1.5s 缓冲，或连环 3 手秒点 2s 深呼吸）
+              // AI 落子完成：两段式温柔降速（危急红圈 1.8s 短语音优先；连环 2 手快于 2s 停 2.5s；普通手先轻停 0.8s 看清白棋）
               turnStartAtRef.current = Date.now();
               if (dangerRadarEnabled) {
                 const danger = scanPlayerAtariDanger(res.nextState, playerColor);
@@ -923,9 +987,9 @@ export const FullGameSparringView: React.FC<FullGameSparringViewProps> = ({
                   pendingFastBrakeRef.current = false;
                   triggerSmartBrake(
                     'atari',
-                    `红圈里的 ${danger.stoneCount} 颗棋子只剩 1 口气啦！先看清再救它（1.5 秒缓冲）`,
-                    1500,
-                    '红圈里的棋子只剩一口气啦，先看清再救它！'
+                    '🆘 红圈快救！',
+                    1800,
+                    '红圈快被吃啦，快救它！'
                   );
                 } else {
                   prevDangerKeyRef.current = dangerKey;
@@ -933,10 +997,12 @@ export const FullGameSparringView: React.FC<FullGameSparringViewProps> = ({
                     pendingFastBrakeRef.current = false;
                     triggerSmartBrake(
                       'fast',
-                      '哇下太快啦，棋子追不上你了！深呼吸 2 秒，瞄一眼彩色地毯再出手～',
-                      2000,
-                      '哇下太快啦！深呼吸两秒，瞄一眼地毯再出手！'
+                      '🐢 慢一点 · 先看棋盘',
+                      2500,
+                      '太快啦，先看一眼棋盘再下！'
                     );
+                  } else {
+                    triggerSettleBeat(800);
                   }
                 }
               } else {
@@ -946,10 +1012,12 @@ export const FullGameSparringView: React.FC<FullGameSparringViewProps> = ({
                   pendingFastBrakeRef.current = false;
                   triggerSmartBrake(
                     'fast',
-                    '哇下太快啦，棋子追不上你了！深呼吸 2 秒，瞄一眼彩色地毯再出手～',
-                    2000,
-                    '哇下太快啦！深呼吸两秒，瞄一眼地毯再出手！'
+                    '🐢 慢一点 · 先看棋盘',
+                    2500,
+                    '太快啦，先看一眼棋盘再下！'
                   );
+                } else {
+                  triggerSettleBeat(800);
                 }
               }
             }
@@ -1005,6 +1073,7 @@ export const FullGameSparringView: React.FC<FullGameSparringViewProps> = ({
     updateAiDialogue,
     scanPlayerAtariDanger,
     triggerSmartBrake,
+    triggerSettleBeat,
   ]);
 
   // 家长手动结束本局：孩子下到「无棋可下/胜负已分」但没触发自动结算（限时没到点）时，
@@ -1239,10 +1308,10 @@ export const FullGameSparringView: React.FC<FullGameSparringViewProps> = ({
             </div>
           )}
 
-          {/* 🦅 智能点刹 / 危险红圈雷达 / 防自填空提示 (全屏模式) */}
+          {/* 🦅 极简大图标提示（幼儿一眼看懂 + 短语音优先播报，全屏模式） */}
           {brakeNotice && !isReviewMode && !boardState.isGameOver ? (
             <div
-              className={`absolute top-2 left-1/2 -translate-x-1/2 z-30 flex items-center gap-1.5 px-4 py-1.5 rounded-full shadow-xl border-2 text-xs font-black pointer-events-none animate-pulse ${
+              className={`absolute top-2 left-1/2 -translate-x-1/2 z-30 flex items-center gap-2 px-5 py-2 rounded-full shadow-xl border-2 text-sm sm:text-base font-black pointer-events-none animate-pulse ${
                 brakeNotice.reason === 'atari'
                   ? 'bg-red-600/95 text-white border-yellow-300'
                   : 'bg-amber-500/95 text-white border-yellow-200'
@@ -1251,12 +1320,26 @@ export const FullGameSparringView: React.FC<FullGameSparringViewProps> = ({
               <span>{brakeNotice.message}</span>
             </div>
           ) : dangerRadarEnabled && dangerAlert && !isReviewMode && !boardState.isGameOver ? (
-            <div className="absolute top-2 left-1/2 -translate-x-1/2 z-30 flex items-center gap-1.5 bg-red-600/95 text-white px-3.5 py-1 rounded-full shadow-lg border-2 border-yellow-300 text-xs font-black pointer-events-none animate-pulse">
-              <span>🦅 危险红圈：你有 {dangerAlert.stoneCount} 颗棋子只剩 1 口气啦，快救它！</span>
+            <div className="absolute top-2 left-1/2 -translate-x-1/2 z-30 flex items-center gap-2 bg-red-600/95 text-white px-5 py-1.5 rounded-full shadow-lg border-2 border-yellow-300 text-sm sm:text-base font-black pointer-events-none animate-pulse">
+              <span>🆘 红圈快救！</span>
+            </div>
+          ) : centerWallBanner && !isReviewMode && !boardState.isGameOver ? (
+            <div className="absolute top-2 left-1/2 -translate-x-1/2 z-30 flex items-center gap-2 bg-indigo-600/95 text-white px-5 py-1.5 rounded-full shadow-xl border-2 border-yellow-300 text-sm sm:text-base font-black pointer-events-none">
+              <span>{centerWallBanner}</span>
             </div>
           ) : selfFillBanner && !isReviewMode && !boardState.isGameOver ? (
-            <div className="absolute top-2 left-1/2 -translate-x-1/2 z-30 flex items-center gap-1.5 bg-amber-600/95 text-white px-3.5 py-1 rounded-full shadow-lg border-2 border-yellow-200 text-xs font-black pointer-events-none">
-              <span>💡 {selfFillBanner}</span>
+            <div className="absolute top-2 left-1/2 -translate-x-1/2 z-30 flex items-center gap-2 bg-amber-600/95 text-white px-5 py-1.5 rounded-full shadow-lg border-2 border-yellow-200 text-sm sm:text-base font-black pointer-events-none">
+              <span>{selfFillBanner}</span>
+            </div>
+          ) : endgamePassBanner && !isReviewMode && !boardState.isGameOver ? (
+            <div className="absolute top-2 left-1/2 -translate-x-1/2 z-30 flex items-center gap-2.5 bg-emerald-600/95 text-white px-4 py-1.5 rounded-full shadow-xl border-2 border-yellow-300 text-sm font-black">
+              <span>🏁 围好啦！</span>
+              <button
+                onClick={handlePass}
+                className="px-3 py-1 rounded-full bg-yellow-300 hover:bg-yellow-200 text-emerald-950 font-black text-xs shadow cursor-pointer active:scale-95"
+              >
+                停一手看谁赢
+              </button>
             </div>
           ) : null}
 
@@ -1271,7 +1354,7 @@ export const FullGameSparringView: React.FC<FullGameSparringViewProps> = ({
                 updateAiDialogue('这里落子没有气，属于自杀禁着点，不能下在这里哦！');
               }
             }}
-            disabled={isReviewMode || boardState.turn !== playerColor || isAiThinking || boardState.isGameOver || Boolean(brakeNotice)}
+            disabled={isReviewMode || boardState.turn !== playerColor || isAiThinking || boardState.isGameOver || Boolean(brakeNotice) || isSettlingTurn}
             showCoordinates={showCoordinates}
             showLibertiesHelper={showLiberties && !isReviewMode}
             showTerritoryHeatmap={showTerritoryHeatmap && !isReviewMode}
@@ -1584,10 +1667,10 @@ export const FullGameSparringView: React.FC<FullGameSparringViewProps> = ({
           </button>
         )}
 
-        {/* 🦅 智能点刹 / 危险红圈雷达 / 防自填空提示 (窗口模式) */}
+        {/* 🦅 极简大图标提示（幼儿一眼看懂 + 短语音优先播报，窗口模式） */}
         {brakeNotice && !isReviewMode && !boardState.isGameOver ? (
           <div
-            className={`absolute top-2 left-1/2 -translate-x-1/2 z-30 flex items-center gap-1.5 px-4 py-1.5 rounded-full shadow-xl border-2 text-xs font-black pointer-events-none animate-pulse ${
+            className={`absolute top-2 left-1/2 -translate-x-1/2 z-30 flex items-center gap-2 px-5 py-2 rounded-full shadow-xl border-2 text-sm sm:text-base font-black pointer-events-none animate-pulse ${
               brakeNotice.reason === 'atari'
                 ? 'bg-red-600/95 text-white border-yellow-300'
                 : 'bg-amber-500/95 text-white border-yellow-200'
@@ -1596,21 +1679,25 @@ export const FullGameSparringView: React.FC<FullGameSparringViewProps> = ({
             <span>{brakeNotice.message}</span>
           </div>
         ) : dangerRadarEnabled && dangerAlert && !isReviewMode && !boardState.isGameOver ? (
-          <div className="absolute top-2 left-1/2 -translate-x-1/2 z-30 flex items-center gap-1.5 bg-red-600/95 text-white px-3.5 py-1 rounded-full shadow-lg border-2 border-yellow-300 text-xs font-black pointer-events-none animate-pulse">
-            <span>🦅 危险红圈：你有 {dangerAlert.stoneCount} 颗棋子只剩 1 口气啦，快救它！</span>
+          <div className="absolute top-2 left-1/2 -translate-x-1/2 z-30 flex items-center gap-2 bg-red-600/95 text-white px-5 py-1.5 rounded-full shadow-lg border-2 border-yellow-300 text-sm sm:text-base font-black pointer-events-none animate-pulse">
+            <span>🆘 红圈快救！</span>
+          </div>
+        ) : centerWallBanner && !isReviewMode && !boardState.isGameOver ? (
+          <div className="absolute top-2 left-1/2 -translate-x-1/2 z-30 flex items-center gap-2 bg-indigo-600/95 text-white px-5 py-1.5 rounded-full shadow-xl border-2 border-yellow-300 text-sm sm:text-base font-black pointer-events-none">
+            <span>{centerWallBanner}</span>
           </div>
         ) : selfFillBanner && !isReviewMode && !boardState.isGameOver ? (
-          <div className="absolute top-2 left-1/2 -translate-x-1/2 z-30 flex items-center gap-1.5 bg-amber-600/95 text-white px-3.5 py-1 rounded-full shadow-lg border-2 border-yellow-200 text-xs font-black pointer-events-none">
-            <span>💡 {selfFillBanner}</span>
+          <div className="absolute top-2 left-1/2 -translate-x-1/2 z-30 flex items-center gap-2 bg-amber-600/95 text-white px-5 py-1.5 rounded-full shadow-lg border-2 border-yellow-200 text-sm sm:text-base font-black pointer-events-none">
+            <span>{selfFillBanner}</span>
           </div>
         ) : endgamePassBanner && !isReviewMode && !boardState.isGameOver ? (
-          <div className="absolute top-2 left-1/2 -translate-x-1/2 z-30 flex items-center gap-2 bg-emerald-600/95 text-white px-3.5 py-1.5 rounded-full shadow-xl border-2 border-yellow-300 text-xs font-black">
-            <span>🏁 双方地盘都围好啦，点【停一手】数地盘看胜负吧！</span>
+          <div className="absolute top-2 left-1/2 -translate-x-1/2 z-30 flex items-center gap-2.5 bg-emerald-600/95 text-white px-4 py-1.5 rounded-full shadow-xl border-2 border-yellow-300 text-sm font-black">
+            <span>🏁 围好啦！</span>
             <button
               onClick={handlePass}
-              className="px-2.5 py-0.5 rounded-full bg-yellow-300 hover:bg-yellow-200 text-emerald-950 font-black text-[11px] shadow cursor-pointer active:scale-95"
+              className="px-3 py-1 rounded-full bg-yellow-300 hover:bg-yellow-200 text-emerald-950 font-black text-xs shadow cursor-pointer active:scale-95"
             >
-              停一手结算
+              停一手看谁赢
             </button>
           </div>
         ) : null}
@@ -1626,7 +1713,7 @@ export const FullGameSparringView: React.FC<FullGameSparringViewProps> = ({
               updateAiDialogue('这里落子没有气，属于自杀禁着点，不能下在这里哦！');
             }
           }}
-          disabled={isReviewMode || boardState.turn !== playerColor || isAiThinking || boardState.isGameOver || Boolean(brakeNotice)}
+          disabled={isReviewMode || boardState.turn !== playerColor || isAiThinking || boardState.isGameOver || Boolean(brakeNotice) || isSettlingTurn}
           showCoordinates={showCoordinates}
           showLibertiesHelper={showLiberties && !isReviewMode}
           showTerritoryHeatmap={showTerritoryHeatmap && !isReviewMode}

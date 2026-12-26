@@ -520,6 +520,68 @@ export function isPureSelfTerritoryFill(
 }
 
 /**
+ * Detects the classic 5-to-7-year-old "building a wall/box in the center" habit
+ * (e.g., connecting the 4 star points in a straight middle line while ignoring
+ * the 4 corners and edges).
+ * Triggers ONLY in the opening/early-midgame (<= 40 moves) on >= 13x13 boards,
+ * when the player's last 3 consecutive moves are ALL inside the interior box
+ * (4th line and inward, away from 1-to-3 edge/corner walls) and tightly clumped,
+ * without capturing or rescuing an atari.
+ */
+export function detectCenterWallHabit(
+  state: BoardState,
+  playerColor: Color,
+  opts?: { capturedCount?: number; wasRescuingAtari?: boolean }
+): boolean {
+  if (state.size < 13) return false;
+  if (state.moveHistory.length > 40) return false;
+  if (opts?.capturedCount && opts.capturedCount > 0) return false;
+  if (opts?.wasRescuingAtari) return false;
+
+  const playerMoves = state.moveHistory.filter((m) => m.color === playerColor);
+  if (playerMoves.length < 3) return false;
+
+  const recent3 = playerMoves.slice(-3);
+  const minC = 3;
+  const maxC = state.size - 4; // 3..9 on 13x13 (4-line and inward)
+
+  // All 3 recent moves must stay strictly inside the interior (never touching 1-to-3 edge/corner)
+  for (const m of recent3) {
+    if (m.x < minC || m.x > maxC || m.y < minC || m.y > maxC) {
+      return false;
+    }
+  }
+
+  // Must be tightly clumped like drawing a line/wall (Manhattan <= 2 between consecutive moves)
+  // OR at least 2 of the 3 stones already have >= 2 orthogonal friendly neighbors (thick brick)
+  const d12 = Math.abs(recent3[0].x - recent3[1].x) + Math.abs(recent3[0].y - recent3[1].y);
+  const d23 = Math.abs(recent3[1].x - recent3[2].x) + Math.abs(recent3[1].y - recent3[2].y);
+  if (d12 <= 2 && d23 <= 2) {
+    return true;
+  }
+
+  const dirs = [
+    [1, 0],
+    [-1, 0],
+    [0, 1],
+    [0, -1],
+  ];
+  let thickCount = 0;
+  for (const m of recent3) {
+    let adjFriendly = 0;
+    for (const [dx, dy] of dirs) {
+      const nx = m.x + dx;
+      const ny = m.y + dy;
+      if (nx >= 0 && nx < state.size && ny >= 0 && ny < state.size) {
+        if (state.grid[ny][nx] === playerColor) adjFriendly++;
+      }
+    }
+    if (adjFriendly >= 2) thickCount++;
+  }
+  return thickCount >= 2;
+}
+
+/**
  * Generate a plain-language 1-sentence coach diagnosis + 1-sentence parent praise
  * tailored to 5-7 year olds transitioning from capture-brain to territory-brain.
  */
@@ -591,6 +653,9 @@ export function generateCoachDiagnosis(params: {
     } else if (firstLineWasteCount >= 12) {
       summary = `这盘在最边上的一路线爬了 ${firstLineWasteCount} 手，一路线围不到地盘；往里面挪到三路线、四路线，一下子就能圈出双倍大空！`;
       tipForNextGame = '口诀：三路围地最划算，尽量少走一路线！';
+    } else if (centerBrickRatio >= 0.58) {
+      summary = '这盘棋子大部分都堆在正中间“砌围墙”啦，把四个大角和四条边全让给白棋了！';
+      tipForNextGame = '口诀：靠墙占角最省子！下盘别在中间画方框，先往四个角落靠墙围地！';
     } else {
       summary = '这盘拼得很认真！中盘再多留意绿色和橙色地毯的边界，先守住自己的大角，下盘就能反超！';
       tipForNextGame = '先占大角、挡住白棋往角里钻，边角守住就稳赢！';

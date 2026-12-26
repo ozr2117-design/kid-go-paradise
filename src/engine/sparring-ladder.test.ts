@@ -4,6 +4,7 @@ import {
   SPARRING_LADDER_STAGES,
   getEffectiveKomi,
   isPureSelfTerritoryFill,
+  detectCenterWallHabit,
   recordLadderGameResult,
   generateCoachDiagnosis,
   shouldSuggestEndgamePass,
@@ -203,6 +204,44 @@ describe('Sparring Ladder, Handicap Fixes, Smart Diagnostics & 6 Territory Drill
       avgThinkSec: 1.8,
     });
     expect(diagSelfFill.summary).toContain('12');
+
+    // Center-wall loss even with low captures (like real Game #152)
+    const diagWallLowCap = generateCoachDiagnosis({
+      finalState: b,
+      playerColor: 'black',
+      winner: 'ai',
+      playerCaptures: 0,
+      aiCaptures: 3,
+      selfFillCount: 0,
+      avgThinkSec: 1.4,
+    });
+    expect(diagWallLowCap.summary).toContain('砌围墙');
+  });
+
+  it('detects center-wall straight-line habit on 13x13 without false positives on corner/edge moves or rescues', () => {
+    // Mimics real Game #152: Black connects D5 -> D6 -> D7 in the center interior
+    let s = GoCore.createHandicapBoard(13, 4);
+    s = GoCore.playMove(s, { x: 2, y: 7 }, 'white').nextState;
+    s = GoCore.playMove(s, { x: 3, y: 8 }, 'black').nextState;
+    s = GoCore.playMove(s, { x: 10, y: 10 }, 'white').nextState;
+    s = GoCore.playMove(s, { x: 3, y: 7 }, 'black').nextState;
+    s = GoCore.playMove(s, { x: 2, y: 8 }, 'white').nextState;
+    s = GoCore.playMove(s, { x: 3, y: 6 }, 'black').nextState;
+
+    expect(detectCenterWallHabit(s, 'black', { capturedCount: 0, wasRescuingAtari: false })).toBe(true);
+    // Must NOT nag when rescuing an atari or capturing
+    expect(detectCenterWallHabit(s, 'black', { capturedCount: 1, wasRescuingAtari: false })).toBe(false);
+    expect(detectCenterWallHabit(s, 'black', { capturedCount: 0, wasRescuingAtari: true })).toBe(false);
+
+    // Expanding toward the 2nd/3rd line edge/corner must NOT trigger center-wall alert
+    let edgeGame = GoCore.createHandicapBoard(13, 4);
+    edgeGame = GoCore.playMove(edgeGame, { x: 9, y: 2 }, 'white').nextState;
+    edgeGame = GoCore.playMove(edgeGame, { x: 3, y: 2 }, 'black').nextState;
+    edgeGame = GoCore.playMove(edgeGame, { x: 10, y: 4 }, 'white').nextState;
+    edgeGame = GoCore.playMove(edgeGame, { x: 2, y: 3 }, 'black').nextState;
+    edgeGame = GoCore.playMove(edgeGame, { x: 10, y: 5 }, 'white').nextState;
+    edgeGame = GoCore.playMove(edgeGame, { x: 1, y: 3 }, 'black').nextState;
+    expect(detectCenterWallHabit(edgeGame, 'black', { capturedCount: 0, wasRescuingAtari: false })).toBe(false);
   });
 
   it('validates all 10 territory drill puzzles are legal and daily training serves 6 focused drills without retired hard puzzles', () => {
