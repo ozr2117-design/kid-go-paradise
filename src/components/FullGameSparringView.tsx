@@ -28,6 +28,7 @@ import {
   getEffectiveKomi,
   isPureSelfTerritoryFill,
   generateCoachDiagnosis,
+  shouldSuggestEndgamePass,
 } from '../engine/sparring-ladder';
 import { DailyPipelineState } from '../data/daily-challenges';
 import { GoBoard } from './GoBoard';
@@ -185,6 +186,11 @@ export const FullGameSparringView: React.FC<FullGameSparringViewProps> = ({
   const selfFillCountRef = useRef<number>(0);
   const lastSelfFillVoiceMoveRef = useRef<number>(-10);
 
+  // 🏁 终局温柔引导（边界基本围满时提醒孩子点「停一手」数地盘，防自填把赢棋填输）
+  const [endgamePassBanner, setEndgamePassBanner] = useState<boolean>(false);
+  const endgamePassSpokenRef = useRef<boolean>(false);
+  const isScoringEndgameRef = useRef<boolean>(false);
+
   const [thinkTimesMs, setThinkTimesMs] = useState<number[]>([]);
   const turnStartAtRef = useRef<number>(Date.now());
 
@@ -294,7 +300,9 @@ export const FullGameSparringView: React.FC<FullGameSparringViewProps> = ({
     };
   }, []);
 
-  const activeProfile = SPARRING_PROFILES.find((p) => p.id === aiLevel) || SPARRING_PROFILES[0];
+  const activeProfile =
+    SPARRING_PROFILES.find((p) => p.id === (aiLevel === '18k' ? 'novice' : aiLevel)) ||
+    SPARRING_PROFILES[0];
   const displayAvatar = playStyle === 'kid' ? '🧒' : activeProfile.avatar;
   const recordOpponentName =
     playStyle === 'kid' ? `${activeProfile.name}（同龄娃）` : activeProfile.name;
@@ -433,6 +441,9 @@ export const FullGameSparringView: React.FC<FullGameSparringViewProps> = ({
       setUndosRemaining(MAX_UNDOS_PER_GAME);
       setCanUndoTurn(false);
       setPlayerAttemptedPass(false);
+      setEndgamePassBanner(false);
+      endgamePassSpokenRef.current = false;
+      isScoringEndgameRef.current = false;
 
       if (handicap > 0) {
         const msg =
@@ -450,7 +461,9 @@ export const FullGameSparringView: React.FC<FullGameSparringViewProps> = ({
           setStatusMessage('让子已就位，轮到白棋先行，请落子！');
         }
       } else {
-        const targetProfile = SPARRING_PROFILES.find((p) => p.id === lvl) || SPARRING_PROFILES[0];
+        const targetProfile =
+          SPARRING_PROFILES.find((p) => p.id === (lvl === '18k' ? 'novice' : lvl)) ||
+          SPARRING_PROFILES[0];
         const rankLabel = targetProfile.rank.split(' ')[0];
         const msg =
           playStyle === 'kid'
@@ -501,7 +514,9 @@ export const FullGameSparringView: React.FC<FullGameSparringViewProps> = ({
     (level: AISparringLevel) => {
       SoundEngine.playStoneSound();
       setAiLevel(level);
-      const profile = SPARRING_PROFILES.find((p) => p.id === level) || SPARRING_PROFILES[0];
+      const profile =
+        SPARRING_PROFILES.find((p) => p.id === (level === '18k' ? 'novice' : level)) ||
+        SPARRING_PROFILES[0];
       const msg = `【${profile.name}】(${profile.rank.split(' ')[0]}) 已就位，请落子！`;
       setAiDialogue(msg);
       SoundEngine.speakText(msg);
@@ -519,42 +534,68 @@ export const FullGameSparringView: React.FC<FullGameSparringViewProps> = ({
     }
   };
 
-  // Trigger End Game and generate rich settlement data
+  // Trigger End Game and generate rich settlement data (中国规则子空皆地 + 离线 KataGo 精准辨死子数子)
   const triggerEndGame = useCallback(
-    (finalState: BoardState, reason?: string, manualWinner?: 'player' | 'ai') => {
+    async (finalState: BoardState, reason?: string, manualWinner?: 'player' | 'ai') => {
+      if (isScoringEndgameRef.current) return;
+      isScoringEndgameRef.current = true;
       clearSmartBrake();
-      const est = GoCore.estimateTerritory(finalState);
+      setEndgamePassBanner(false);
+
       const komi = getEffectiveKomi(boardSize, handicapCount);
       const isPlayerBlack = playerColor === 'black';
 
       const playerCaptures = isPlayerBlack ? finalState.captures.black : finalState.captures.white;
       const aiCaptures = isPlayerBlack ? finalState.captures.white : finalState.captures.black;
 
-      const playerTerritory = isPlayerBlack ? est.black : est.white + komi;
-      const aiTerritory = isPlayerBlack ? est.white + komi : est.black;
+      // 1. 先算纯中国规则「子空皆地」兜底（含孤死子保守识别，绝不把让子算丢）
+      const fallbackArea = GoCore.estimateChineseArea(finalState);
+      let blackTotal = fallbackArea.black;
+      let whiteTotal = fallbackArea.white + komi;
+      let scoringSource: 'katago_chinese' | 'chinese_area' = 'chinese_area';
+
+      // 2. 优先调平板离线/局域网 KataGo 做 0.3 秒神经网络精准辨死子数子（彻底杜绝单颗白死子毁掉整片黑空！）
+      if (!manualWinner && finalState.moveHistory.length >= 10) {
+        setStatusMessage('正在按中国规则精准数地盘...');
+        try {
+          const kgScore = await PcKataGoClient.evaluateScore(finalState, komi);
+          if (kgScore) {
+            blackTotal = kgScore.blackScore;
+            whiteTotal = kgScore.whiteScore;
+            scoringSource = 'katago_chinese';
+          }
+        } catch {
+          // 静默降级为中国规则本地数子
+        }
+      }
+
+      const playerTerritory = isPlayerBlack ? blackTotal : whiteTotal;
+      const aiTerritory = isPlayerBlack ? whiteTotal : blackTotal;
 
       let winner: 'player' | 'ai' | 'draw' = 'draw';
       let titleBadge = '坚韧小棋手';
       let stars = 2;
       let finalReason = reason || '';
 
+      const scoreRuleLabel =
+        scoringSource === 'katago_chinese' ? '中国规则智能数子（自动辨死子）' : '中国规则数子（子空皆地）';
+
       if (manualWinner) {
         winner = manualWinner;
       } else {
-        // Territory mode (101 公开赛数子点目标准，让子棋自动按 0.5 目贴目)
         if (playerTerritory > aiTerritory) {
           winner = 'player';
-          finalReason = `🏆 终局点目以 ${playerTerritory.toFixed(1)} 目领先 ${activeProfile.name} (${aiTerritory.toFixed(1)} 目)！`;
+          finalReason = `🏆 ${scoreRuleLabel}：你以 ${playerTerritory.toFixed(1)} 子领先 ${activeProfile.name} (${aiTerritory.toFixed(1)} 子)！`;
           titleBadge = '围地大领主';
           stars = 3;
         } else if (aiTerritory > playerTerritory) {
           winner = 'ai';
-          finalReason = `${activeProfile.name} 最终以 ${aiTerritory.toFixed(1)} 目险胜 (${playerTerritory.toFixed(1)} 目)。`;
+          finalReason = `${scoreRuleLabel}：${activeProfile.name} 以 ${aiTerritory.toFixed(1)} 子险胜 (${playerTerritory.toFixed(1)} 子)。`;
           titleBadge = '实战小达人';
           stars = 1;
         } else {
           winner = 'draw';
-          finalReason = '双方总目数完全一致，握手言和！';
+          finalReason = `${scoreRuleLabel}：双方总子数完全一致，握手言和！`;
           titleBadge = '弈林和平使者';
           stars = 2;
         }
@@ -593,16 +634,28 @@ export const FullGameSparringView: React.FC<FullGameSparringViewProps> = ({
         avgThinkSec,
       });
 
-      // 🏆 更新自动闯关升降梯（每局仅计一次）
+      // 🏆 更新自动闯关升降梯（每局仅计一次；连输 2 盘启动温柔台阶缓冲）
       let ladderBanner: string | undefined;
       let ladderEvent: 'promoted' | 'demoted' | 'win_progress' | 'stay' | 'ignored_short_game' | undefined;
+      let suggestBreak = false;
+      let breakMessage: string | undefined;
       if (!hasRecordedGameRef.current && !ladderState.parentFreeSelect) {
         const ladderRes = recordLadderGameResult(winner, finalState.moveHistory.length);
         setLadderState(ladderRes.state);
         lastSyncedStageIdxRef.current = ladderRes.state.stageIndex;
         ladderBanner = ladderRes.bannerText;
         ladderEvent = ladderRes.event;
+        suggestBreak = ladderRes.suggestBreak;
+        breakMessage = ladderRes.breakMessage;
       }
+
+      // 🏅 统计今日标准课表完成度（6 道热身题 + 1 至 2 盘认真棋 -> 今日围棋小勇士大勋章）
+      const prevGamesCount = pipelineState?.step2GamesCount ?? 0;
+      const isValidSeriousGame = finalState.moveHistory.length >= 20;
+      const nextTodayGames = prevGamesCount + (isValidSeriousGame ? 1 : 0);
+      const todayChampionMedal = Boolean(
+        (pipelineState?.step1Completed && nextTodayGames >= 1) || nextTodayGames >= 2
+      );
 
       // 🦅 鹰眼狙击手正向荣誉反馈（只奖励不批评）
       const paceNote =
@@ -624,6 +677,11 @@ export const FullGameSparringView: React.FC<FullGameSparringViewProps> = ({
           firstLineWasteCount: diag.firstLineWasteCount,
           ladderBanner,
           ladderEvent,
+          suggestBreak,
+          breakMessage,
+          todayChampionMedal,
+          todayGamesCount: nextTodayGames,
+          scoringSource,
         },
       });
       setIsSettlementOpen(true);
@@ -664,6 +722,8 @@ export const FullGameSparringView: React.FC<FullGameSparringViewProps> = ({
       avgThinkSec,
       thinkTimesMs.length,
       ladderState.parentFreeSelect,
+      pipelineState?.step1Completed,
+      pipelineState?.step2GamesCount,
       clearSmartBrake,
     ]
   );
@@ -761,6 +821,18 @@ export const FullGameSparringView: React.FC<FullGameSparringViewProps> = ({
             return;
           }
 
+          // 🏁 若已进入终局边界封口阶段且孩子点了停一手，AI 礼貌同意停一手直接数地盘，绝不拖戏！
+          if (current.consecutivePasses > 0 && shouldSuggestEndgamePass(current)) {
+            const passed = GoCore.pass(current);
+            setBoardState(passed);
+            updateAiDialogue('地盘都围好啦，我也停一手，咱们来数地盘看胜负吧！');
+            setStatusMessage(`${activeProfile.name} 也停一手，准备中国规则数地盘！`);
+            if (passed.isGameOver) {
+              triggerEndGame(passed);
+            }
+            return;
+          }
+
           const decision = await GoAI.getBestMoveDecisionAsync(current, aiColor, {
             sparringLevel: aiLevel,
             isFullGame: true,
@@ -791,12 +863,16 @@ export const FullGameSparringView: React.FC<FullGameSparringViewProps> = ({
             }
             setBoardState(res.nextState);
 
-            // 🛡️ 双脑协同：若小选手上一手试图停一手，AI 绝境打入并进行心理施压
-            if (current.consecutivePasses > 0) {
+            // 🛡️ 双脑协同：仅在开局前 25 手识破投机停一手；中后盘绝不误伤孩子正常收官停手
+            if (current.consecutivePasses > 0 && current.moveHistory.length <= 25) {
               const isDragon = aiLevel === 'grandmaster';
               const antiPassText = AiSensei.getAntiPassSpeech(activeProfile.name, isDragon);
               updateAiDialogue(antiPassText);
               setStatusMessage(`🔥 【胜负手打入】${activeProfile.name} 识破停一手，落子于 (${effectiveMove.x + 1}, ${effectiveMove.y + 1}) 强势反扑！`);
+            } else if (current.consecutivePasses > 0) {
+              SoundEngine.playStoneSound();
+              updateAiDialogue('我先补完最后一处边界，觉得围好啦随时再点停一手数地盘哦～');
+              setStatusMessage(`${activeProfile.name} 收官补子于 (${effectiveMove.x + 1}, ${effectiveMove.y + 1})`);
             } else if (res.captured.length > 0) {
               SoundEngine.playCaptureSound();
               const capLine =
@@ -825,6 +901,15 @@ export const FullGameSparringView: React.FC<FullGameSparringViewProps> = ({
             if (res.nextState.isGameOver) {
               triggerEndGame(res.nextState);
             } else {
+              // 🏁 终局温柔引导：13路/9路边界基本围满时，提醒孩子点「停一手」数地盘，防自填把赢棋填输
+              if (shouldSuggestEndgamePass(res.nextState)) {
+                setEndgamePassBanner(true);
+                if (!endgamePassSpokenRef.current) {
+                  endgamePassSpokenRef.current = true;
+                  SoundEngine.speakText('双方地盘都围好啦，点击停一手就可以数地盘看胜负哦！');
+                }
+              }
+
               // AI 落子完成，开始记录思考时长 + 智能点刹（新出现 1 气危险块 1.5s 缓冲，或连环 3 手秒点 2s 深呼吸）
               turnStartAtRef.current = Date.now();
               if (dangerRadarEnabled) {
@@ -869,8 +954,8 @@ export const FullGameSparringView: React.FC<FullGameSparringViewProps> = ({
               }
             }
           } else {
-            // AI 没有合法的非真眼可下之步：正规点目终局处理（让子棋使用 0.5 目贴目）
-            const est = GoCore.estimateTerritory(current);
+            // AI 没有合法的非真眼可下之步：按中国规则子空皆地终局处理（让子棋使用 0.5 目贴目）
+            const est = GoCore.estimateChineseArea(current);
             const komi = getEffectiveKomi(current.size, handicapCount);
             const myScore = aiColor === 'black' ? est.black : est.white + komi;
             const oppScore = aiColor === 'black' ? est.white + komi : est.black;
@@ -992,11 +1077,11 @@ export const FullGameSparringView: React.FC<FullGameSparringViewProps> = ({
     }
   }, [ladderState.parentFreeSelect, ladderState.stageIndex, boardSize, playerColor, aiLevel, handicapCount, startNewGame]);
 
-  // Calculate live territory & energy bar (让子棋自动贴 0.5 目)
+  // Calculate live territory & energy bar (中国规则子空皆地 + 让子棋自动贴 0.5 目)
   const myCaptures = playerColor === 'black' ? boardState.captures.black : boardState.captures.white;
   const oppCaptures = playerColor === 'black' ? boardState.captures.white : boardState.captures.black;
 
-  const territory = GoCore.estimateTerritory(boardState);
+  const territory = GoCore.estimateChineseArea(boardState);
   const komi = getEffectiveKomi(boardSize, handicapCount);
   const blackScore = territory.black;
   const whiteScore = territory.white + komi;
@@ -1518,6 +1603,16 @@ export const FullGameSparringView: React.FC<FullGameSparringViewProps> = ({
           <div className="absolute top-2 left-1/2 -translate-x-1/2 z-30 flex items-center gap-1.5 bg-amber-600/95 text-white px-3.5 py-1 rounded-full shadow-lg border-2 border-yellow-200 text-xs font-black pointer-events-none">
             <span>💡 {selfFillBanner}</span>
           </div>
+        ) : endgamePassBanner && !isReviewMode && !boardState.isGameOver ? (
+          <div className="absolute top-2 left-1/2 -translate-x-1/2 z-30 flex items-center gap-2 bg-emerald-600/95 text-white px-3.5 py-1.5 rounded-full shadow-xl border-2 border-yellow-300 text-xs font-black">
+            <span>🏁 双方地盘都围好啦，点【停一手】数地盘看胜负吧！</span>
+            <button
+              onClick={handlePass}
+              className="px-2.5 py-0.5 rounded-full bg-yellow-300 hover:bg-yellow-200 text-emerald-950 font-black text-[11px] shadow cursor-pointer active:scale-95"
+            >
+              停一手结算
+            </button>
+          </div>
         ) : null}
 
         <GoBoard
@@ -1555,7 +1650,7 @@ export const FullGameSparringView: React.FC<FullGameSparringViewProps> = ({
           </button>
         )}
 
-        {/* 今日训练流水线状态条 */}
+        {/* 今日标准课表状态条（6 道热身题 + 1 至 2 盘 13 路认真棋） */}
         {pipelineState && (
           <div
             className={`rounded-xl px-2.5 py-1.5 border text-xs font-black flex items-center justify-between gap-2 shrink-0 ${
@@ -1568,17 +1663,17 @@ export const FullGameSparringView: React.FC<FullGameSparringViewProps> = ({
           >
             <span className="truncate">
               {pipelineState.step1Completed && pipelineState.step2Completed
-                ? `🏆 今日流程已全部达成！（已下 ${pipelineState.step2GamesCount} 盘，自由加练）`
+                ? `🏅 今日围棋小勇士已通关！（热身 6 题 ✅ · 认真棋 ${pipelineState.step2GamesCount}/2 盘）`
                 : pipelineState.step1Completed
-                ? '📍 第 2 步：下完这 1 盘全盘对弈，今日任务就全部完成！'
-                : '💡 第 1 步每日刷题尚未完成（可先打卡，也可先下棋）'}
+                ? `📍 今日课表：热身 6 题 ✅ · 认真下完 1 至 2 盘即拿小勇士勋章！`
+                : `💡 今日课表：先做 6 道围地热身题 + 1 至 2 盘 13 路认真棋`}
             </span>
             {onGoToDaily && (
               <button
                 onClick={onGoToDaily}
                 className="px-2 py-0.5 rounded-lg bg-white hover:bg-amber-100 border border-amber-300 text-amber-900 text-[11px] font-black shrink-0 transition active:scale-95"
               >
-                {pipelineState.step1Completed ? '看打卡总结' : '去第 1 步'}
+                {pipelineState.step1Completed ? '看打卡总结' : '去热身 6 题'}
               </button>
             )}
           </div>

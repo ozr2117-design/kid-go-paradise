@@ -80,6 +80,7 @@ class KataGoProcess:
         self.current_visits = None
         self.current_temp = None
         self.current_board_size = None
+        self.current_komi = None
         self.current_moves = []
         self.start_process()
 
@@ -243,9 +244,13 @@ class KataGoProcess:
             lvl = (level or "").lower()
             if lvl in ["23k", "20k", "starter", "rookie"]:
                 profile = "rank_20k"
-                visits = 2
-                temp = 1.10
-            elif lvl in ["18k", "novice", "beginner"]:
+                visits = 1
+                temp = 1.25
+            elif lvl in ["18k", "18k_gentle"]:
+                profile = "rank_18k"
+                visits = 1
+                temp = 1.05
+            elif lvl in ["novice", "beginner"]:
                 profile = "rank_18k"
                 visits = 2
                 temp = 0.90
@@ -279,6 +284,7 @@ class KataGoProcess:
             # Check if current board in KataGo matches move_history prefix (incremental sync)
             is_incremental = (
                 self.current_board_size == board_size and
+                self.current_komi == komi and
                 len(move_history) >= len(self.current_moves) and
                 all(
                     m1.get("x") == m2.get("x") and
@@ -294,6 +300,7 @@ class KataGoProcess:
                 self.send_command("clear_board")
                 self.send_command(f"komi {komi}")
                 self.current_board_size = board_size
+                self.current_komi = komi
                 self.current_moves = []
                 new_moves = move_history
             else:
@@ -376,6 +383,67 @@ class KataGoProcess:
                 "passPrior": pass_prior,
                 "candidates": sorted_cands,
                 "durationMs": duration_ms
+            }
+
+
+    def evaluate_score(self, board_size: int, move_history: list, komi: float = 5.5):
+        with self.lock:
+            t0 = time.time()
+            is_incremental = (
+                self.current_board_size == board_size and
+                self.current_komi == komi and
+                len(move_history) >= len(self.current_moves) and
+                all(
+                    m1.get("x") == m2.get("x") and
+                    m1.get("y") == m2.get("y") and
+                    m1.get("color") == m2.get("color")
+                    for m1, m2 in zip(self.current_moves, move_history[:len(self.current_moves)])
+                )
+            )
+            if not is_incremental:
+                self.send_command(f"boardsize {board_size}")
+                self.send_command("clear_board")
+                self.send_command(f"komi {komi}")
+                self.current_board_size = board_size
+                self.current_komi = komi
+                self.current_moves = []
+                new_moves = move_history
+            else:
+                new_moves = move_history[len(self.current_moves):]
+
+            for m in new_moves:
+                m_color = "B" if m.get("color") == "black" else "W"
+                gtp_pos = point_to_gtp(m.get("x", -1), m.get("y", -1), board_size)
+                self.send_command(f"play {m_color} {gtp_pos}")
+                self.current_moves.append(m)
+
+            raw_out = self.send_command("kata-raw-nn 0")
+            white_score = None
+            white_win = 0.5
+            for ln in raw_out.splitlines():
+                parts = ln.strip().split()
+                if len(parts) == 2:
+                    if parts[0] in ("whiteScore", "whiteLead"):
+                        white_score = float(parts[1])
+                    elif parts[0] == "whiteWin":
+                        white_win = float(parts[1])
+
+            if white_score is None:
+                raise RuntimeError("Failed to parse whiteScore from kata-raw-nn")
+
+            total_area = float(board_size * board_size)
+            black_score = max(0.0, min(total_area, (total_area + komi - white_score) / 2.0))
+            white_total = max(0.0, min(total_area + komi, (total_area + komi + white_score) / 2.0))
+            duration_ms = int((time.time() - t0) * 1000)
+            return {
+                "ok": True,
+                "blackScore": round(black_score, 1),
+                "whiteScore": round(white_total, 1),
+                "blackLead": round(-white_score, 1),
+                "whiteWin": white_win,
+                "komi": komi,
+                "source": "katago_chinese",
+                "durationMs": duration_ms,
             }
 
 
@@ -487,6 +555,29 @@ class AppRequestHandler(SimpleHTTPRequestHandler):
                 self.wfile.write(json.dumps({"ok": True, "saved": len(incoming)}).encode("utf-8"))
             except Exception as e:
                 logger.error(f"Error handling /api/record: {e}", exc_info=True)
+                self.send_response(500)
+                self.send_header("Content-Type", "application/json; charset=utf-8")
+                self.end_headers()
+                self.wfile.write(json.dumps({"ok": False, "error": str(e)}).encode("utf-8"))
+            return
+
+        if parsed.path == "/api/score":
+            try:
+                content_length = int(self.headers.get("Content-Length", 0))
+                body = self.rfile.read(content_length).decode("utf-8")
+                payload = json.loads(body)
+
+                board_size = int(payload.get("boardSize", 13))
+                move_history = payload.get("moveHistory", [])
+                komi = float(payload.get("komi", 5.5))
+
+                result = KATAGO_ENGINE.evaluate_score(board_size, move_history, komi)
+                self.send_response(200)
+                self.send_header("Content-Type", "application/json; charset=utf-8")
+                self.end_headers()
+                self.wfile.write(json.dumps(result).encode("utf-8"))
+            except Exception as e:
+                logger.error(f"Error handling /api/score: {e}", exc_info=True)
                 self.send_response(500)
                 self.send_header("Content-Type", "application/json; charset=utf-8")
                 self.end_headers()

@@ -6,6 +6,7 @@ import {
   isPureSelfTerritoryFill,
   recordLadderGameResult,
   generateCoachDiagnosis,
+  shouldSuggestEndgamePass,
   LadderProgressState,
 } from './sparring-ladder';
 import {
@@ -21,11 +22,12 @@ describe('Sparring Ladder, Handicap Fixes, Smart Diagnostics & 6 Territory Drill
     }
   });
 
-  it('starts at Stage 0 (20K 让 4 子), promotes after 2 valid wins, ignores <20-move games, and demotes after 3 losses', () => {
+  it('starts at Stage 0 (20K 让 4 子), promotes after 2 valid wins, ignores <20-move games, and triggers gentle demote/break after 2 losses', () => {
     expect(SPARRING_LADDER_STAGES[0].aiLevel).toBe('23k');
     expect(SPARRING_LADDER_STAGES[0].handicap).toBe(4);
-    expect(SPARRING_LADDER_STAGES[1].aiLevel).toBe('novice');
+    expect(SPARRING_LADDER_STAGES[1].aiLevel).toBe('18k');
     expect(SPARRING_LADDER_STAGES[1].handicap).toBe(4);
+    expect(SPARRING_LADDER_STAGES[2].aiLevel).toBe('novice');
     expect(SPARRING_LADDER_STAGES[2].handicap).toBe(3);
 
     let state: LadderProgressState = {
@@ -40,6 +42,7 @@ describe('Sparring Ladder, Handicap Fixes, Smart Diagnostics & 6 Territory Drill
     const shortRes = recordLadderGameResult('player', 10, state);
     expect(shortRes.event).toBe('ignored_short_game');
     expect(shortRes.state.stageWins).toBe(0);
+    expect(shortRes.suggestBreak).toBe(false);
 
     // Win 1 on Stage 0
     const w1 = recordLadderGameResult('player', 48, state);
@@ -48,7 +51,7 @@ describe('Sparring Ladder, Handicap Fixes, Smart Diagnostics & 6 Territory Drill
     expect(w1.state.stageWins).toBe(1);
     state = w1.state;
 
-    // Win 2 on Stage 0 -> Promote to Stage 1 (18K 让 4 子)
+    // Win 2 on Stage 0 -> Promote to Stage 1 (18K 让 4 子·柔和过渡)
     const w2 = recordLadderGameResult('player', 60, state);
     expect(w2.event).toBe('promoted');
     expect(w2.state.stageIndex).toBe(1);
@@ -56,15 +59,70 @@ describe('Sparring Ladder, Handicap Fixes, Smart Diagnostics & 6 Territory Drill
     expect(w2.state.highestStageIndex).toBe(1);
     state = w2.state;
 
-    // 3 consecutive losses on Stage 1 -> Auto-demote half-step back to Stage 0
+    // 2 consecutive losses on Stage 1 -> Gentle demote back to Stage 0 + suggestBreak
     const l1 = recordLadderGameResult('ai', 55, state);
     expect(l1.event).toBe('stay');
+    expect(l1.suggestBreak).toBe(false);
     const l2 = recordLadderGameResult('ai', 55, l1.state);
-    expect(l2.event).toBe('stay');
-    const l3 = recordLadderGameResult('ai', 55, l2.state);
-    expect(l3.event).toBe('demoted');
-    expect(l3.state.stageIndex).toBe(0);
-    expect(l3.state.consecutiveLosses).toBe(0);
+    expect(l2.event).toBe('demoted');
+    expect(l2.suggestBreak).toBe(true);
+    expect(l2.breakMessage).toBeTruthy();
+    expect(l2.state.stageIndex).toBe(0);
+    expect(l2.state.consecutiveLosses).toBe(0);
+
+    // 2 consecutive losses on Stage 0 -> Stays at Stage 0 but still suggests gentle break
+    const s0l1 = recordLadderGameResult('ai', 55, l2.state);
+    expect(s0l1.suggestBreak).toBe(false);
+    const s0l2 = recordLadderGameResult('ai', 55, s0l1.state);
+    expect(s0l2.event).toBe('stay');
+    expect(s0l2.suggestBreak).toBe(true);
+    expect(s0l2.state.stageIndex).toBe(0);
+  });
+
+  it('uses Chinese area scoring (子空皆地) and rescues territory from isolated 1-liberty dead invaders', () => {
+    const h4 = GoCore.createHandicapBoard(13, 4);
+    const areaStart = GoCore.estimateChineseArea(h4);
+    // 4 handicap black stones must count toward black area under Chinese rules
+    expect(areaStart.blackStones).toBe(4);
+    expect(areaStart.black).toBeGreaterThanOrEqual(4);
+
+    // Build a 9x9 board where Black encloses top-left 4x4 corner, with 1 doomed white invader in atari at (0,0)
+    const b = GoCore.createEmptyBoard(9);
+    for (let i = 0; i <= 4; i++) {
+      b.grid[4][i] = 'black';
+      b.grid[i][4] = 'black';
+    }
+    b.grid[0][0] = 'white';
+    b.grid[0][1] = 'black'; // leaves white (0,0) with only 1 liberty at (0,1) -> wait (1,0) is empty -> actually (0,1) is y=0,x=1 so liberty is (0,1)? Let's put black at (1,0) so (0,0) has 1 liberty at (0,1)
+    // Add distant white stones on bottom-right so board has both colors
+    b.grid[8][8] = 'white';
+    b.grid[7][8] = 'white';
+    b.grid[8][7] = 'white';
+
+    const chinese = GoCore.estimateChineseArea(b);
+    const legacy = GoCore.estimateTerritory(b);
+    // Legacy Japanese flood-fill turns the whole top-left corner neutral because of the single dead white stone
+    expect(legacy.black).toBe(0);
+    // Chinese area scoring + dead-invader rescue preserves Black's entire corner!
+    expect(chinese.black).toBeGreaterThan(20);
+  });
+
+  it('suggests endgame pass on 13x13 only when late game and borders are mostly closed', () => {
+    const early = GoCore.createEmptyBoard(13);
+    expect(shouldSuggestEndgamePass(early)).toBe(false);
+
+    // Construct a late-game 13x13 board split cleanly down column 6 with 66 recorded moves
+    const late = GoCore.createEmptyBoard(13);
+    for (let y = 0; y < 13; y++) {
+      late.grid[y][5] = 'black';
+      late.grid[y][7] = 'white';
+    }
+    late.moveHistory = Array.from({ length: 66 }, (_, i) => ({
+      x: i % 13,
+      y: Math.floor(i / 13) % 13,
+      color: i % 2 === 0 ? 'black' : 'white',
+    }));
+    expect(shouldSuggestEndgamePass(late)).toBe(true);
   });
 
   it('uses 0.5 komi for all handicap games and standard komi for even games', () => {

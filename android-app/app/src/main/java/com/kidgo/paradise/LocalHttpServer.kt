@@ -101,6 +101,10 @@ class LocalHttpServer(
                         val bodyBytes = readExactBytes(input, contentLength)
                         handleMove(output, String(bodyBytes, Charsets.UTF_8))
                     }
+                    method == "POST" && rawPath == "/api/score" -> {
+                        val bodyBytes = readExactBytes(input, contentLength)
+                        handleScore(output, String(bodyBytes, Charsets.UTF_8))
+                    }
                     method == "GET" -> serveStaticAsset(output, rawPath)
                     else -> writeJson(output, 404, JSONObject().put("ok", false).put("error", "Not found"))
                 }
@@ -172,6 +176,28 @@ class LocalHttpServer(
                 JSONObject().apply {
                     put("ok", false)
                     put("error", e.message ?: "Engine error")
+                }
+            )
+        }
+    }
+
+    private fun handleScore(output: OutputStream, body: String) {
+        try {
+            val payload = JSONObject(body)
+            val boardSize = payload.optInt("boardSize", 13)
+            val komi = payload.optDouble("komi", if (boardSize == 19) 7.5 else if (boardSize == 13) 5.5 else 3.5)
+            val moves = engine.parseMovesJson(payload.optJSONArray("moveHistory"))
+
+            val result = engine.evaluateScore(boardSize, moves, komi)
+            writeJson(output, 200, result)
+        } catch (e: Exception) {
+            Log.e(TAG, "Score evaluation failed", e)
+            writeJson(
+                output,
+                500,
+                JSONObject().apply {
+                    put("ok", false)
+                    put("error", e.message ?: "Score engine error")
                 }
             )
         }

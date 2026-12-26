@@ -67,6 +67,11 @@ export interface CoachDiagnosisData {
   firstLineWasteCount?: number;
   ladderBanner?: string;
   ladderEvent?: 'promoted' | 'demoted' | 'win_progress' | 'stay' | 'ignored_short_game';
+  suggestBreak?: boolean;
+  breakMessage?: string;
+  todayChampionMedal?: boolean;
+  todayGamesCount?: number;
+  scoringSource?: 'katago_chinese' | 'chinese_area';
 }
 
 export interface GameSettlementData {

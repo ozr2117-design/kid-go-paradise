@@ -34,9 +34,9 @@ export const SPARRING_LADDER_STAGES: LadderStage[] = [
   {
     index: 1,
     id: 'stage-18k-h4',
-    title: '第 2 关 · 18K 小智机（让 4 子）',
+    title: '第 2 关 · 18K 小智机（让 4 子·柔和过渡）',
     shortLabel: '第2关 · 18K 让4子',
-    aiLevel: 'novice',
+    aiLevel: '18k',
     opponentName: '18K 小智机',
     rankLabel: '18K',
     avatar: '🤖',
@@ -187,6 +187,8 @@ export interface LadderUpdateResult {
   bannerText: string;
   previousStage: LadderStage;
   currentStage: LadderStage;
+  suggestBreak: boolean;
+  breakMessage?: string;
 }
 
 export interface CoachDiagnosisResult {
@@ -294,6 +296,7 @@ export function recordLadderGameResult(
       bannerText: `本局手数少于 ${MIN_MOVES_FOR_LADDER_COUNT} 手，不计入闯关进度，认真下完一盘就能攒星星啦！`,
       previousStage: prevStage,
       currentStage: prevStage,
+      suggestBreak: false,
     };
   }
 
@@ -318,6 +321,7 @@ export function recordLadderGameResult(
         bannerText: `通关升级！成功击败【${prevStage.shortLabel}】，解锁新关卡【${nextStage.shortLabel}】！`,
         previousStage: prevStage,
         currentStage: nextStage,
+        suggestBreak: false,
       };
     }
 
@@ -336,12 +340,14 @@ export function recordLadderGameResult(
         : `闯关星星 +1（${nextWins}/${prevStage.winsToAdvance}）！再赢 ${remain} 盘就能解锁下一关！`,
       previousStage: prevStage,
       currentStage: prevStage,
+      suggestBreak: false,
     };
   }
 
   if (winner === 'ai') {
     const nextLosses = cur.consecutiveLosses + 1;
-    if (nextLosses >= 3 && cur.stageIndex > 0) {
+    // 连输 2 盘即启动防上头温柔台阶：若非第 1 关则自动退半关缓冲，同时温和提醒休息（不硬锁屏）
+    if (nextLosses >= 2 && cur.stageIndex > 0) {
       const nextStageIdx = cur.stageIndex - 1;
       const nextStage = getStageByIndex(nextStageIdx);
       const nextState: LadderProgressState = {
@@ -354,9 +360,11 @@ export function recordLadderGameResult(
       return {
         state: nextState,
         event: 'demoted',
-        bannerText: `教练护航启动：先回到【${nextStage.shortLabel}】热身找回赢棋手感，赢 2 盘立刻杀回来！`,
+        bannerText: `温柔缓冲启动：已先调回【${nextStage.shortLabel}】找回赢棋手感，赢 2 盘立刻杀回来！`,
         previousStage: prevStage,
         currentStage: nextStage,
+        suggestBreak: true,
+        breakMessage: '小脑瓜连下两盘有点累啦！已经帮你把对手调柔和了一小格，可以休息喝口水，明天上来更好赢～',
       };
     }
 
@@ -365,12 +373,19 @@ export function recordLadderGameResult(
       consecutiveLosses: nextLosses,
     };
     saveLadderState(nextState, true);
+    const hitBreakThreshold = nextLosses >= 2;
     return {
       state: nextState,
       event: 'stay',
-      bannerText: `当前关卡【${prevStage.shortLabel}】进度 ${cur.stageWins}/${prevStage.winsToAdvance}，总结一处小细节，下盘翻盘！`,
+      bannerText: hitBreakThreshold
+        ? `已经认真拼了 2 盘啦！当前【${prevStage.shortLabel}】进度 ${cur.stageWins}/${prevStage.winsToAdvance}，先歇一歇明天精力满满必胜！`
+        : `当前关卡【${prevStage.shortLabel}】进度 ${cur.stageWins}/${prevStage.winsToAdvance}，总结一处小细节，下盘翻盘！`,
       previousStage: prevStage,
       currentStage: prevStage,
+      suggestBreak: hitBreakThreshold,
+      breakMessage: hitBreakThreshold
+        ? '小脑瓜连下两盘有点累啦！休息一下、看看刚才的彩色地毯，明天上来肯定赢！'
+        : undefined,
     };
   }
 
@@ -386,7 +401,29 @@ export function recordLadderGameResult(
     bannerText: `平局握手言和！继续守住【${prevStage.shortLabel}】（当前 ${cur.stageWins}/${prevStage.winsToAdvance} 胜）！`,
     previousStage: prevStage,
     currentStage: prevStage,
+    suggestBreak: false,
   };
+}
+
+/**
+ * Determine whether a 13x13 (or 9x9) game has reached the endgame where borders are mostly closed
+ * and a 5-7 year old should be gently reminded to click "停一手" to count territory instead of self-filling.
+ */
+export function shouldSuggestEndgamePass(state: BoardState): boolean {
+  if (state.isGameOver) return false;
+  const moveCount = state.moveHistory.length;
+  const area = GoCore.estimateChineseArea(state);
+
+  if (state.size === 9) {
+    return (moveCount >= 32 && area.neutral <= 8) || (moveCount >= 42 && area.neutral <= 14);
+  }
+  if (state.size === 13) {
+    return (moveCount >= 65 && area.neutral <= 16) || (moveCount >= 78 && area.neutral <= 24);
+  }
+  if (state.size === 19) {
+    return moveCount >= 165 && area.neutral <= 32;
+  }
+  return false;
 }
 
 /**

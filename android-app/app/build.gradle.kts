@@ -11,8 +11,8 @@ android {
         applicationId = "com.kidgo.paradise"
         minSdk = 26
         targetSdk = 34
-        versionCode = 971
-        versionName = "9.71"
+        versionCode = 972
+        versionName = "9.72"
 
         ndk {
             abiFilters += listOf("arm64-v8a")

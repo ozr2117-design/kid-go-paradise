@@ -37,6 +37,16 @@ export interface KataGoRichMoveResult {
   durationMs: number;
 }
 
+export interface KataGoScoreResult {
+  blackScore: number;
+  whiteScore: number;
+  blackLead: number;
+  whiteWin: number;
+  komi: number;
+  source: string;
+  durationMs: number;
+}
+
 const DEFAULT_LAN_IP = '192.168.10.135';
 const DEFAULT_PORT = 8765;
 const STORAGE_KEY = 'weiqi_katago_pc_url';
@@ -230,6 +240,70 @@ class PcKataGoClientImpl {
       console.warn('[PcKataGoClient] Move request failed, falling back to local engine:', e);
       this.isOnline = false;
       this.lastCheckTime = 0;
+      return null;
+    }
+  }
+
+  /**
+   * Evaluate accurate Chinese-rule area score with neural dead-stone recognition
+   * via Android offline KataGo or PC LAN KataGo (`/api/score`).
+   * Gracefully returns null if engine is unavailable or older APK lacks `/api/score`.
+   */
+  public async evaluateScore(
+    state: BoardState,
+    komi: number
+  ): Promise<KataGoScoreResult | null> {
+    const available = await this.probeStatus();
+    if (!available || !this.activeUrl) {
+      return null;
+    }
+
+    const handicapMoves = (state.handicapStones || []).map((pt) => ({
+      x: pt.x,
+      y: pt.y,
+      color: 'black' as Color,
+    }));
+
+    const payload = {
+      boardSize: state.size,
+      moveHistory: [
+        ...handicapMoves,
+        ...state.moveHistory.map((m) => ({
+          x: m.x,
+          y: m.y,
+          color: m.color,
+        })),
+      ],
+      komi,
+    };
+
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 6000);
+
+    try {
+      const res = await fetch(`${this.activeUrl}/api/score`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload),
+        signal: controller.signal,
+      });
+      clearTimeout(timer);
+
+      if (!res.ok) return null;
+      const data = await res.json();
+      if (data && data.ok && typeof data.blackScore === 'number' && typeof data.whiteScore === 'number') {
+        return {
+          blackScore: data.blackScore,
+          whiteScore: data.whiteScore,
+          blackLead: typeof data.blackLead === 'number' ? data.blackLead : data.blackScore - data.whiteScore,
+          whiteWin: typeof data.whiteWin === 'number' ? data.whiteWin : 0.5,
+          komi: typeof data.komi === 'number' ? data.komi : komi,
+          source: data.source || 'katago_chinese',
+          durationMs: data.durationMs || 0,
+        };
+      }
+      return null;
+    } catch {
       return null;
     }
   }

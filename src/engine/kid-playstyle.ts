@@ -50,6 +50,30 @@ function inBounds(size: number, x: number, y: number): boolean {
 
 function getRankTuning(level: AISparringLevel): RankKidTuning {
   switch (level) {
+    case '23k':
+      // 第 1 关 20K 启蒙机（纯人类策略柔和版）：保持同龄感但不狂杀，目标 45% - 55% 有来有回
+      return {
+        followWeight: 0.95,
+        tenukiPenalty: 1.0,
+        greedyWeight: 0.72,
+        cutWeight: 0.72,
+        thinOverplayBonus: 0.65,
+        temperature: 1.25,
+        minHumanPrior: 0.002,
+        maxScoreDropFromBest: 7.5,
+      };
+    case '18k':
+      // 第 2 关 18K 柔和过渡版：衔接 20K 到标准 18K，不跳崖
+      return {
+        followWeight: 1.2,
+        tenukiPenalty: 1.65,
+        greedyWeight: 1.05,
+        cutWeight: 1.05,
+        thinOverplayBonus: 0.55,
+        temperature: 1.05,
+        minHumanPrior: 0.003,
+        maxScoreDropFromBest: 5.5,
+      };
     case '15k':
     case 'grandmaster':
       return {

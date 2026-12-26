@@ -51,6 +51,7 @@ class KataGoEngine(private val context: Context) {
     private var currentVisits: Int = -1
     private var currentTemp: Double = -1.0
     private var currentBoardSize: Int = -1
+    private var currentKomi: Double = -999.0
     private val currentMoves = mutableListOf<MoveRecord>()
 
     fun getPrimaryModelFile(): File = File(context.filesDir, MODEL_FILENAME)
@@ -240,8 +241,9 @@ class KataGoEngine(private val context: Context) {
 
         val lvl = level.lowercase()
         val (profile, visits, temp) = when (lvl) {
-            "23k", "20k", "starter", "rookie" -> Triple("rank_20k", 2, 1.10)
-            "18k", "novice", "beginner" -> Triple("rank_18k", 2, 0.90)
+            "23k", "20k", "starter", "rookie" -> Triple("rank_20k", 1, 1.25)
+            "18k", "18k_gentle" -> Triple("rank_18k", 1, 1.05)
+            "novice", "beginner" -> Triple("rank_18k", 2, 0.90)
             "17k", "intermediate", "club" -> Triple("rank_17k", 3, 0.80)
             "16k", "master", "advanced" -> Triple("rank_16k", 4, 0.70)
             else -> Triple("rank_15k", 6, 0.60)
@@ -264,6 +266,7 @@ class KataGoEngine(private val context: Context) {
         }
 
         val isIncremental = currentBoardSize == boardSize &&
+            kotlin.math.abs(currentKomi - komi) < 1e-6 &&
             moveHistory.size >= currentMoves.size &&
             currentMoves.indices.all { i ->
                 val a = currentMoves[i]
@@ -276,6 +279,7 @@ class KataGoEngine(private val context: Context) {
             sendCommandLocked("clear_board")
             sendCommandLocked("komi $komi")
             currentBoardSize = boardSize
+            currentKomi = komi
             currentMoves.clear()
             moveHistory
         } else {
@@ -508,6 +512,96 @@ class KataGoEngine(private val context: Context) {
         } catch (e: Exception) {
             Log.w(TAG, "Failed to parse GTP coordinate '$gtpStr'", e)
             null
+        }
+    }
+
+    /**
+     * Evaluate accurate Chinese-rule area score with automatic neural dead-stone recognition
+     * using single-pass kata-raw-nn 0 (~0.3s on ARM64 tablet).
+     */
+    fun evaluateScore(
+        boardSize: Int,
+        moveHistory: List<MoveRecord>,
+        komi: Double
+    ): JSONObject = lock.withLock {
+        val t0 = System.currentTimeMillis()
+        if (!isReady || !isProcessAlive()) {
+            val restarted = startProcessLocked()
+            if (!restarted) {
+                throw IllegalStateException(lastError ?: "KataGo engine not ready")
+            }
+        }
+
+        val isIncremental = currentBoardSize == boardSize &&
+            kotlin.math.abs(currentKomi - komi) < 1e-6 &&
+            moveHistory.size >= currentMoves.size &&
+            currentMoves.indices.all { i ->
+                val a = currentMoves[i]
+                val b = moveHistory[i]
+                a.x == b.x && a.y == b.y && a.color == b.color
+            }
+
+        val newMoves = if (!isIncremental) {
+            sendCommandLocked("boardsize $boardSize")
+            sendCommandLocked("clear_board")
+            sendCommandLocked("komi $komi")
+            currentBoardSize = boardSize
+            currentKomi = komi
+            currentMoves.clear()
+            moveHistory
+        } else {
+            moveHistory.subList(currentMoves.size, moveHistory.size)
+        }
+
+        for (m in newMoves) {
+            val mColor = if (m.color == "black") "B" else "W"
+            val gtpPos = pointToGtp(m.x, m.y, boardSize)
+            sendCommandLocked("play $mColor $gtpPos")
+            currentMoves.add(m)
+        }
+
+        val rawOut = sendCommandLocked("kata-raw-nn 0")
+        var whiteScore = 0.0
+        var whiteWin = 0.5
+        var foundScore = false
+        for (line in rawOut.lines()) {
+            val parts = line.trim().split(Regex("\\s+"))
+            if (parts.size == 2) {
+                when (parts[0]) {
+                    "whiteScore", "whiteLead" -> {
+                        parts[1].toDoubleOrNull()?.let {
+                            whiteScore = it
+                            foundScore = true
+                        }
+                    }
+                    "whiteWin" -> {
+                        parts[1].toDoubleOrNull()?.let { whiteWin = it }
+                    }
+                }
+            }
+        }
+
+        if (!foundScore) {
+            throw RuntimeException("Failed to parse whiteScore from kata-raw-nn")
+        }
+
+        val totalArea = (boardSize * boardSize).toDouble()
+        val blackScore = ((totalArea + komi - whiteScore) / 2.0).coerceIn(0.0, totalArea)
+        val whiteTotal = ((totalArea + komi + whiteScore) / 2.0).coerceIn(0.0, totalArea + komi)
+        val blackLead = -whiteScore
+        val durationMs = System.currentTimeMillis() - t0
+
+        Log.i(TAG, "[SCORE|${boardSize}x${boardSize}|komi=$komi] B=${"%.1f".format(blackScore)} W=${"%.1f".format(whiteTotal)} (B_lead=${"%+.1f".format(blackLead)}) in ${durationMs}ms")
+
+        JSONObject().apply {
+            put("ok", true)
+            put("blackScore", Math.round(blackScore * 10.0) / 10.0)
+            put("whiteScore", Math.round(whiteTotal * 10.0) / 10.0)
+            put("blackLead", Math.round(blackLead * 10.0) / 10.0)
+            put("whiteWin", whiteWin)
+            put("komi", komi)
+            put("source", "katago_chinese")
+            put("durationMs", durationMs)
         }
     }
 

@@ -99,6 +99,32 @@ export const SparringSettlementModal: React.FC<SparringSettlementModalProps> = (
           {data.winReason}
         </p>
 
+        {/* 🏅 今日围棋小勇士大勋章（今日标准课表完成） */}
+        {data.coachDiagnosis?.todayChampionMedal && (
+          <div className="bg-gradient-to-r from-yellow-100 via-amber-100 to-emerald-100 border-2 border-yellow-400 rounded-2xl p-2.5 mb-3 text-left shadow-sm flex items-center gap-2">
+            <span className="text-2xl leading-none shrink-0">🏅</span>
+            <div className="text-xs font-black text-amber-950 leading-snug">
+              <div>荣获【今日围棋小勇士】大勋章！</div>
+              <div className="text-[11px] font-bold text-emerald-900 mt-0.5">
+                今日标准课表（热身 6 题 + {Math.max(1, data.coachDiagnosis.todayGamesCount ?? 1)} 盘认真棋）大功告成，保护眼睛可以光荣收工啦！
+              </div>
+            </div>
+          </div>
+        )}
+
+        {/* ☕ 连输 2 盘防上头温柔台阶（不硬锁屏，体面给台阶休息） */}
+        {data.coachDiagnosis?.suggestBreak && data.coachDiagnosis.breakMessage && (
+          <div className="bg-sky-50 border-2 border-sky-300 rounded-2xl p-2.5 mb-3 text-left shadow-sm">
+            <div className="text-xs font-black text-sky-950 flex items-center gap-1.5 mb-1">
+              <span>☕</span>
+              <span>教练护眼温柔提醒</span>
+            </div>
+            <p className="text-[11px] font-bold text-sky-900 leading-relaxed">
+              {data.coachDiagnosis.breakMessage}
+            </p>
+          </div>
+        )}
+
         {/* 闯关天梯变化徽章 */}
         {data.coachDiagnosis?.ladderBanner && (
           <div
@@ -172,24 +198,28 @@ export const SparringSettlementModal: React.FC<SparringSettlementModalProps> = (
           <div className="bg-white/90 p-3 rounded-2xl border border-amber-300 shadow-sm flex flex-col justify-between">
             <span className="text-gray-600 flex items-center justify-center gap-1">
               <CheckCircle2 className="w-3.5 h-3.5 text-blue-500" />
-              <span>围地目数</span>
+              <span>中国规则数子</span>
             </span>
             <div className="flex items-center justify-around my-1.5">
               <div>
                 <div className="text-2xl font-black text-blue-600 font-cartoon">
                   {data.playerTerritory.toFixed(1)}
                 </div>
-                <div className="text-[10px] text-gray-500">我方总目</div>
+                <div className="text-[10px] text-gray-500">我方总子</div>
               </div>
               <span className="text-gray-400 font-normal">VS</span>
               <div>
                 <div className="text-2xl font-black text-purple-600 font-cartoon">
                   {data.aiTerritory.toFixed(1)}
                 </div>
-                <div className="text-[10px] text-gray-500">对手总目</div>
+                <div className="text-[10px] text-gray-500">对手总子</div>
               </div>
             </div>
-            <span className="text-[10px] text-gray-500">共激战 {data.totalMoves} 手棋</span>
+            <span className="text-[10px] text-gray-500">
+              {data.coachDiagnosis?.scoringSource === 'katago_chinese'
+                ? `智能辨死子 · 共 ${data.totalMoves} 手`
+                : `子空皆地 · 共 ${data.totalMoves} 手`}
+            </span>
           </div>
         </div>
 

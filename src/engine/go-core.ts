@@ -355,6 +355,149 @@ export class GoCore {
   }
 
   /**
+   * Standard Chinese area scoring (中国规则「子空皆地」):
+   * living stones + enclosed empty intersections, plus conservative rescue for
+   * obvious 1-liberty isolated dead invaders (<= 2 stones) sitting inside an
+   * otherwise purely opponent-controlled territory.
+   */
+  static estimateChineseArea(state: BoardState): {
+    black: number;
+    white: number;
+    neutral: number;
+    blackStones: number;
+    whiteStones: number;
+  } {
+    const size = state.size;
+    // Clone grid to virtually remove obvious 1-liberty isolated dead invaders (<=2 stones)
+    // that are surrounded exclusively by opponent stones and empty points touching only opponent.
+    const effectiveGrid: (Color | null)[][] = state.grid.map((row) => [...row]);
+    const checkedDead = new Set<string>();
+
+    for (let y = 0; y < size; y++) {
+      for (let x = 0; x < size; x++) {
+        const c = effectiveGrid[y][x];
+        if (!c) continue;
+        const key = `${x},${y}`;
+        if (checkedDead.has(key)) continue;
+        const grp = this.findGroup(effectiveGrid, { x, y });
+        if (!grp) continue;
+        for (const p of grp.points) checkedDead.add(`${p.x},${p.y}`);
+
+        // Conservative dead-invader check: <=2 stones, in 1-liberty atari, and the empty region
+        // reachable from its sole liberty touches ONLY opponent stones (no other friendly stones)
+        // and no friendly stone exists within Chebyshev distance 2.
+        if (grp.points.length <= 2 && grp.liberties.length === 1) {
+          const lib = grp.liberties[0];
+          const grpSet = new Set(grp.points.map((p) => `${p.x},${p.y}`));
+          const opp: Color = c === 'black' ? 'white' : 'black';
+
+          // BFS the empty region connected to the sole liberty
+          const seenEmpty = new Set<string>([`${lib.x},${lib.y}`]);
+          const q: Point[] = [lib];
+          let touchesOtherFriendly = false;
+          let touchesOpp = false;
+          while (q.length > 0 && !touchesOtherFriendly) {
+            const cur = q.shift()!;
+            for (const n of this.getNeighbors(cur, size)) {
+              const nk = `${n.x},${n.y}`;
+              if (grpSet.has(nk)) continue;
+              const nc = effectiveGrid[n.y][n.x];
+              if (nc === c) {
+                touchesOtherFriendly = true;
+                break;
+              } else if (nc === opp) {
+                touchesOpp = true;
+              } else if (!seenEmpty.has(nk)) {
+                seenEmpty.add(nk);
+                q.push(n);
+              }
+            }
+          }
+
+          if (!touchesOtherFriendly && touchesOpp) {
+            let nearbyFriendly = false;
+            for (const p of grp.points) {
+              for (let dy = -2; dy <= 2 && !nearbyFriendly; dy++) {
+                for (let dx = -2; dx <= 2; dx++) {
+                  const nx = p.x + dx;
+                  const ny = p.y + dy;
+                  if (nx >= 0 && nx < size && ny >= 0 && ny < size) {
+                    if (!grpSet.has(`${nx},${ny}`) && effectiveGrid[ny][nx] === c) {
+                      nearbyFriendly = true;
+                      break;
+                    }
+                  }
+                }
+              }
+            }
+            if (!nearbyFriendly) {
+              for (const p of grp.points) {
+                effectiveGrid[p.y][p.x] = null;
+              }
+            }
+          }
+        }
+      }
+    }
+
+    let blackStones = 0;
+    let whiteStones = 0;
+    for (let y = 0; y < size; y++) {
+      for (let x = 0; x < size; x++) {
+        if (effectiveGrid[y][x] === 'black') blackStones++;
+        else if (effectiveGrid[y][x] === 'white') whiteStones++;
+      }
+    }
+
+    const visited = Array.from({ length: size }, () => Array(size).fill(false));
+    let blackEmpty = 0;
+    let whiteEmpty = 0;
+    let neutral = 0;
+
+    for (let y = 0; y < size; y++) {
+      for (let x = 0; x < size; x++) {
+        if (effectiveGrid[y][x] === null && !visited[y][x]) {
+          const region: Point[] = [];
+          const queue: Point[] = [{ x, y }];
+          visited[y][x] = true;
+          let touchesBlack = false;
+          let touchesWhite = false;
+
+          while (queue.length > 0) {
+            const curr = queue.shift()!;
+            region.push(curr);
+            for (const n of this.getNeighbors(curr, size)) {
+              const stone = effectiveGrid[n.y][n.x];
+              if (stone === 'black') touchesBlack = true;
+              else if (stone === 'white') touchesWhite = true;
+              else if (!visited[n.y][n.x]) {
+                visited[n.y][n.x] = true;
+                queue.push(n);
+              }
+            }
+          }
+
+          if (touchesBlack && !touchesWhite) {
+            blackEmpty += region.length;
+          } else if (touchesWhite && !touchesBlack) {
+            whiteEmpty += region.length;
+          } else {
+            neutral += region.length;
+          }
+        }
+      }
+    }
+
+    return {
+      black: blackStones + blackEmpty,
+      white: whiteStones + whiteEmpty,
+      neutral,
+      blackStones,
+      whiteStones,
+    };
+  }
+
+  /**
    * Detailed territory mapping for visual influence/territory heatmap
    */
   static getTerritoryMap(state: BoardState): {
